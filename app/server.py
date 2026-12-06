@@ -104,6 +104,26 @@ async def upload(pid: str, camera: UploadFile = File(...), screen: UploadFile | 
     return {"ok": True}
 
 
+@app.post("/api/projects/{pid}/import")
+async def import_video(pid: str, camera: UploadFile | None = File(None), screen: UploadFile | None = File(None)):
+    """Importa vídeos ya grabados: 'camera' es el vídeo principal (con tu voz) y 'screen', una grabación de pantalla."""
+    _get(pid)
+    if camera is None and screen is None:
+        raise HTTPException(400, "Elige al menos un vídeo")
+    d = core.DATA / pid
+    for pista, up in (("camera", camera), ("screen", screen)):
+        if up is not None:
+            with open(d / f"{pista}.in", "wb") as f:
+                shutil.copyfileobj(up.file, f, 1024 * 1024)
+            if not core.tiene_video(d / f"{pista}.in") and not core.tiene_audio(d / f"{pista}.in"):
+                (d / f"{pista}.in").unlink(missing_ok=True)
+                raise HTTPException(400, f"{up.filename} no parece un vídeo")
+    (d / "meta.json").write_text(json.dumps({"imported": True}), encoding="utf-8")
+    core.update(pid, status="processing", message="Importado. Procesando…")
+    threading.Thread(target=core.process, args=(pid, {"imported": True}), daemon=True).start()
+    return {"ok": True}
+
+
 @app.post("/api/projects/{pid}/reprocess")
 def reprocess(pid: str):
     _get(pid)

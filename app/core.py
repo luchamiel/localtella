@@ -129,6 +129,43 @@ def tiene_video(path: Path) -> bool:
     return bool(r.stdout.strip())
 
 
+def tiene_audio(path: Path) -> bool:
+    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
+                        str(path)], capture_output=True, text=True)
+    return bool(r.stdout.strip())
+
+
+def fuente(d: Path, pista: str) -> Path | None:
+    """Archivo original de una pista: grabado en el navegador (.webm) o importado (.in)."""
+    return next((d / f"{pista}{ext}" for ext in (".webm", ".in") if (d / f"{pista}{ext}").exists()), None)
+
+
+# ---------- importar vídeos ----------
+
+def import_files(pid: str, camera: Path | str | None = None, screen: Path | str | None = None) -> None:
+    """Copia vídeos que ya existen (MP4, MOV, WEBM…) como pistas del proyecto y los procesa igual que una grabación."""
+    if not camera and not screen:
+        raise ValueError("Falta el vídeo que quieres importar")
+    d = _pdir(pid)
+    try:
+        update(pid, status="processing", message="Copiando el vídeo…")
+        for pista, origen in (("camera", camera), ("screen", screen)):
+            if origen:
+                origen = Path(origen)
+                if not origen.is_file():
+                    raise FileNotFoundError(f"No encuentro el archivo {origen}")
+                if not tiene_video(origen) and not tiene_audio(origen):
+                    raise ValueError(f"{origen.name} no parece un vídeo")
+                shutil.copyfile(origen, d / f"{pista}.in")
+    except Exception as e:
+        update(pid, status="error", message=f"Error al importar: {e}")
+        return
+    meta = {"imported": True}
+    (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    update(pid, status="processing", message="Importado. Procesando…")
+    process(pid, meta)
+
+
 # ---------- procesado tras grabar ----------
 
 def process(pid: str, meta: dict):
@@ -136,21 +173,26 @@ def process(pid: str, meta: dict):
     d = _pdir(pid)
     try:
         update(pid, status="processing", message="Preparando las pistas…")
-        t_scr = meta.get("screenStart")
-        t_cam = meta.get("cameraStart")
-        base = max(t for t in (t_scr, t_cam) if t is not None)
+        src_s, src_c = fuente(d, "screen"), fuente(d, "camera")
+        t_scr = (meta.get("screenStart") or 0) if src_s else None
+        t_cam = (meta.get("cameraStart") or 0) if src_c else None
+        base = max([t for t in (t_scr, t_cam) if t is not None], default=0)
         vf = f"fps={FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2"
-        has_screen = (d / "screen.webm").exists()
+        has_screen = src_s is not None and tiene_video(src_s)
+        trim = max(0.0, (base - t_scr) / 1000) if src_s else 0.0
         if has_screen:
-            trim = max(0.0, (base - t_scr) / 1000)
-            _run(["-fflags", "+genpts", "-i", str(d / "screen.webm"), "-ss", f"{trim:.3f}", "-an", "-vf", vf,
+            _run(["-fflags", "+genpts", "-i", str(src_s), "-ss", f"{trim:.3f}", "-an", "-vf", vf,
                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(d / "screen.mp4")])
-        trim_c = max(0.0, (base - t_cam) / 1000)
-        has_camera = tiene_video(d / "camera.webm")
+        trim_c = max(0.0, (base - t_cam) / 1000) if src_c else 0.0
+        has_camera = src_c is not None and tiene_video(src_c)
         if has_camera:
-            _run(["-fflags", "+genpts", "-i", str(d / "camera.webm"), "-ss", f"{trim_c:.3f}", "-an", "-vf", vf,
+            _run(["-fflags", "+genpts", "-i", str(src_c), "-ss", f"{trim_c:.3f}", "-an", "-vf", vf,
                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(d / "camera.mp4")])
-        _run(["-i", str(d / "camera.webm"), "-ss", f"{trim_c:.3f}", "-vn", "-ac", "1", "-ar", "48000",
+        # La voz sale de la cámara; si no tiene audio (o no hay cámara), de la pantalla.
+        voz = next(((f, t) for f, t in ((src_c, trim_c), (src_s, trim)) if f is not None and tiene_audio(f)), None)
+        if voz is None:
+            raise RuntimeError("ningún archivo tiene audio. LocalTella necesita tu voz para transcribir y editar.")
+        _run(["-i", str(voz[0]), "-ss", f"{voz[1]:.3f}", "-vn", "-ac", "1", "-ar", "48000",
               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(d / "audio.m4a")])
         durs = [duracion(d / f) for f in ("screen.mp4", "camera.mp4", "audio.m4a") if (d / f).exists()]
         dur = round(min(durs), 3)
@@ -440,11 +482,16 @@ def map_zooms(zooms: list, keep: list) -> list:
     return out
 
 
+def tamano(video: Path) -> tuple[int, int]:
+    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
+                        "-of", "csv=p=0", str(video)], capture_output=True, text=True)
+    w, h = (int(x) for x in r.stdout.strip().split(",")[:2])
+    return w, h
+
+
 def zoom_filter(zooms: list, screen: Path) -> str:
     """zoompan con entrada y salida suaves; 'it' es el tiempo ya editado."""
-    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
-                        "-of", "csv=p=0", str(screen)], capture_output=True, text=True)
-    w, h = (int(x) for x in r.stdout.strip().split(",")[:2])
+    w, h = tamano(screen)
     env = []
     for z in zooms:
         a, b = z["start"], z["end"]
@@ -635,6 +682,10 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
                  f"[sb]scale={W}:{H}:force_original_aspect_ratio=decrease[sfg];[sbg][sfg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]")
     elif layout == "screen":
         f.append(f"{scr},{ajusta(W, H)}[v]")
+    elif layout == "camera" and not vertical and (lambda wh: wh[1] > wh[0])(tamano(d / "camera.mp4")):
+        # Vídeo de móvil en vertical dentro de un 16:9: entero, sobre un fondo desenfocado de sí mismo.
+        f.append(f"[{i_c}:v]{sel_v},split[ca][cb];[ca]{cubre(W, H)},boxblur=30:3[cbg];"
+                 f"[cb]scale={W}:{H}:force_original_aspect_ratio=decrease[cfg];[cbg][cfg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]")
     elif layout == "camera":
         f.append(f"[{i_c}:v]{sel_v},{cubre(W, H)}[v]")
     elif layout == "stack":  # vertical: cámara arriba, pantalla abajo

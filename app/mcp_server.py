@@ -46,6 +46,21 @@ def _resumen(p: dict) -> dict:
 
 
 @mcp.tool
+def import_video(path: str, title: str = "", screen_path: str = "") -> dict:
+    """Importa un vídeo que ya está en el ordenador (MP4, MOV, WEBM…) como proyecto nuevo: lo transcribe y lo deja
+    listo para editar igual que una grabación. 'path' es el vídeo principal, con la voz (cámara o móvil). Si además
+    hay una grabación de pantalla aparte, pásala en 'screen_path'. Si solo tienes una grabación de pantalla con voz,
+    pásala en 'path'. Procesa en segundo plano: consulta get_project hasta que el estado sea 'ready'."""
+    rutas = [Path(r) for r in (path, screen_path) if r]
+    for r in rutas:
+        if not r.is_file():
+            raise ValueError(f"No encuentro el archivo {r}")
+    p = core.create(title.strip() or Path(path).stem)
+    threading.Thread(target=core.import_files, args=(p["id"], path, screen_path or None), daemon=True).start()
+    return {"project_id": p["id"], "status": "processing", "url_editor": f"http://127.0.0.1:5190/#/p/{p['id']}"}
+
+
+@mcp.tool
 def list_projects() -> list[dict]:
     """Lista las grabaciones (más recientes primero) con estado, duración original y final, diseño y exportación."""
     return [_resumen(p) for p in core.list_projects()]

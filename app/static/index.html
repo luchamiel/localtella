@@ -63,6 +63,7 @@
   .l-screen #vc { display: none; }
   .l-camera #vs { display: none; }
   .l-camera #vc { inset: 0; width: 100%; height: 100%; }
+  .l-camera.vert #vc { object-fit: contain; }
   .l-bubble #vc { border-radius: 50%; box-shadow: 0 0 0 3px rgba(255,255,255,.92); }
   .l-split #vs { width: 68%; }
   .l-split #vc { right: 0; top: 0; width: 32%; height: 100%; }
@@ -95,6 +96,7 @@
   <a class="logo" href="#/">Local<span>Tella</span></a>
   <span class="muted">Todo se queda en este ordenador</span>
   <span class="sp"></span>
+  <a class="btn" href="#/import">⇪ Importar vídeo</a>
   <a class="btn primary" href="#/rec">● Nueva grabación</a>
 </header>
 <main id="app"></main>
@@ -159,6 +161,7 @@ async function route() {
     if (st.rec && st.rec.preview && !st.rec.recording) stopStreams(st.rec.preview);
     const h = location.hash || "#/";
     if (h.startsWith("#/rec")) return await viewRecorder();
+    if (h.startsWith("#/import")) return viewImport();
     const m = h.match(/^#\/p\/([a-z0-9]{8})/);
     if (m) return await viewEditor(m[1]);
     return await viewList();
@@ -175,7 +178,7 @@ async function viewList() {
     if (!ps.length) {
       app.innerHTML = `<div class="empty"><h1>Aún no hay grabaciones</h1>
         <p class="muted">Graba tu pantalla, tu cámara o las dos. Después edita el vídeo tachando palabras.</p>
-        <p><a class="btn primary" href="#/rec">● Grabar el primer vídeo</a></p></div>`;
+        <p><a class="btn primary" href="#/rec">● Grabar el primer vídeo</a> <a class="btn" href="#/import">⇪ Importar un MP4</a></p></div>`;
       return;
     }
     app.innerHTML = `<h1>Tus grabaciones</h1><div class="grid">${ps.map(p => `
@@ -203,6 +206,52 @@ async function deleteProject(id) {
     toast("Grabación borrada", "ok");
     viewList();
   } catch (e) { toast(e.message); }
+}
+
+/* ---------------- importar ---------------- */
+function viewImport() {
+  try {
+    app.innerHTML = `<h1>Importar vídeo</h1>
+      <form class="side" id="impForm" style="max-width:560px">
+        <label>Título<input type="text" id="impTitle" placeholder="Si lo dejas vacío, se usa el nombre del archivo"></label>
+        <label>Vídeo principal, con tu voz (MP4, MOV, WEBM…)<input type="file" id="impMain" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" required></label>
+        <label>¿Qué es?<select id="impKind">
+          <option value="camera">Vídeo de cámara o del móvil</option>
+          <option value="screen">Grabación de pantalla</option></select></label>
+        <label>Grabación de pantalla aparte (opcional)<input type="file" id="impScreen" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv"></label>
+        <p class="muted" style="font-size:13px;margin:0">Se copia a esta carpeta del ordenador, se transcribe y queda listo para editar igual que una grabación. Nada sale de aquí.</p>
+        <div><button class="btn primary" id="impGo" type="submit">Importar</button> <span id="impUp" class="muted"></span></div>
+      </form>`;
+    $("#impKind").addEventListener("change", () => {
+      try { $("#impScreen").closest("label").hidden = $("#impKind").value === "screen"; } catch (e) { toast(e.message); }
+    });
+    $("#impForm").addEventListener("submit", importVideo);
+  } catch (e) { toast(e.message); }
+}
+
+async function importVideo(ev) {
+  try {
+    ev.preventDefault();
+    const main = $("#impMain").files[0];
+    if (!main) return toast("Elige el vídeo que quieres importar");
+    const extra = $("#impKind").value === "camera" ? $("#impScreen").files[0] : null;
+    $("#impGo").disabled = true;
+    const title = $("#impTitle").value.trim() || main.name.replace(/\.[^.]+$/, "");
+    const p = await api("/api/projects", { method: "POST", body: { title } });
+    const fd = new FormData();
+    fd.append($("#impKind").value, main, main.name);
+    if (extra) fd.append("screen", extra, extra.name);
+    try {
+      await uploadWithProgress(`/api/projects/${p.id}/import`, fd, pct => { try { $("#impUp").textContent = "Copiando… " + pct + "%"; } catch (_) {} });
+    } catch (e) {
+      await api("/api/projects/" + p.id, { method: "DELETE" }).catch(() => {});
+      throw e;
+    }
+    location.hash = "#/p/" + p.id;
+  } catch (e) {
+    toast("No se pudo importar: " + e.message);
+    try { $("#impGo").disabled = false; $("#impUp").textContent = ""; } catch (_) {}
+  }
 }
 
 /* ---------------- grabador ---------------- */
@@ -392,7 +441,12 @@ function uploadWithProgress(url, fd, onp) {
       const x = new XMLHttpRequest();
       x.open("POST", url);
       x.upload.onprogress = e => { if (e.lengthComputable) onp(Math.round(e.loaded / e.total * 100)); };
-      x.onload = () => x.status < 300 ? res() : rej(new Error("El servidor respondió " + x.status));
+      x.onload = () => {
+        if (x.status < 300) return res();
+        let m = "El servidor respondió " + x.status;
+        try { m = JSON.parse(x.responseText).detail || m; } catch (_) {}
+        rej(new Error(m));
+      };
       x.onerror = () => rej(new Error("Fallo de red al subir al servidor local"));
       x.send(fd);
     } catch (e) { rej(e); }
@@ -436,7 +490,7 @@ function renderEditor() {
         <div>
           <div class="stage l-${p.layout}" id="stage">
             ${p.has_screen ? `<video id="vs" src="${m}screen.mp4" muted playsinline preload="auto"></video>` : ""}
-            ${p.has_camera ? `<video id="vc" src="${m}camera.mp4" muted playsinline preload="auto"></video>` : ""}
+            ${p.has_camera ? `<video id="vc" src="${m}camera.mp4" muted playsinline preload="auto" onloadedmetadata="try { this.parentNode.classList.toggle('vert', this.videoHeight > this.videoWidth); } catch (e) {}"></video>` : ""}
           </div>
           <audio id="va" src="${m}audio.m4a" preload="auto"></audio>
           <div class="controls">
@@ -701,7 +755,7 @@ function wireEditor() {
     document.querySelectorAll("[data-layout]").forEach(b => b.addEventListener("click", () => {
       try {
         save({ layout: b.dataset.layout }, false);
-        $("#stage").className = "stage l-" + b.dataset.layout;
+        $("#stage").className = "stage l-" + b.dataset.layout + ($("#vc") && $("#vc").videoHeight > $("#vc").videoWidth ? " vert" : "");
         document.querySelectorAll("[data-layout]").forEach(x => x.classList.toggle("on", x === b));
         $("#bubbleRow").style.display = b.dataset.layout === "bubble" ? "" : "none";
         placeBubble();
