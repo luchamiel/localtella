@@ -43,7 +43,7 @@ acción) están en `brand.json` o en la herramienta MCP `set_brand`.
 ## Usar desde el móvil
 
 1. En el PC, con LocalTella arrancado, abre `remoto.cmd`. Instala cloudflared la primera vez, abre un túnel hacia
-   este PC y copia un enlace del tipo `https://localtella-michel.vercel.app/?pc=…&k=…`.
+   este PC y copia un enlace del tipo `https://localtella-vercel.vercel.app/?pc=…&k=…`.
 2. Pásate ese enlace al móvil (WhatsApp, correo) y ábrelo. La web de Vercel solo es la puerta de entrada:
    recuerda la dirección de tu PC y te lleva a ella. Los vídeos van del móvil a tu PC por el túnel de Cloudflare
    (cifrado) y no se guardan en Vercel ni en Cloudflare.

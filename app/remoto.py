@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import core
 
-WEB = "https://localtella-michel.vercel.app"
+WEB = "https://localtella-vercel.vercel.app"
 EXE = shutil.which("cloudflared") or r"C:\Program Files (x86)\cloudflared\cloudflared.exe"
 
 try:
