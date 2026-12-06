@@ -46,16 +46,32 @@ def _resumen(p: dict) -> dict:
 
 
 @mcp.tool
-def import_video(path: str, title: str = "", screen_path: str = "") -> dict:
+def set_script(project_id: str, text: str) -> dict:
+    """Guarda el guion que el usuario leyó y vuelve a transcribir el proyecto con él, para que nombres, marcas y
+    términos técnicos salgan bien escritos. Lo ya borrado se conserva. Consulta get_project hasta 'ready'."""
+    p = core.load(project_id)
+    if p["status"] == "processing":
+        raise ValueError("El proyecto se está procesando. Espera a que esté 'ready'.")
+    core.set_guion(project_id, text)
+    core.update(project_id, status="processing", message="Transcribiendo con el guion…")
+    threading.Thread(target=core.retranscribir, args=(project_id,), daemon=True).start()
+    return {"project_id": project_id, "status": "processing"}
+
+
+@mcp.tool
+def import_video(path: str, title: str = "", screen_path: str = "", script: str = "") -> dict:
     """Importa un vídeo que ya está en el ordenador (MP4, MOV, WEBM…) como proyecto nuevo: lo transcribe y lo deja
     listo para editar igual que una grabación. 'path' es el vídeo principal, con la voz (cámara o móvil). Si además
     hay una grabación de pantalla aparte, pásala en 'screen_path'. Si solo tienes una grabación de pantalla con voz,
-    pásala en 'path'. Procesa en segundo plano: consulta get_project hasta que el estado sea 'ready'."""
+    pásala en 'path'. Si el usuario lee un guion, pásalo en 'script': la transcripción lo usa para escribir bien
+    nombres y términos. Procesa en segundo plano: consulta get_project hasta que el estado sea 'ready'."""
     rutas = [Path(r) for r in (path, screen_path) if r]
     for r in rutas:
         if not r.is_file():
             raise ValueError(f"No encuentro el archivo {r}")
     p = core.create(title.strip() or Path(path).stem)
+    if script.strip():
+        core.set_guion(p["id"], script)
     threading.Thread(target=core.import_files, args=(p["id"], path, screen_path or None), daemon=True).start()
     return {"project_id": p["id"], "status": "processing", "url_editor": f"http://127.0.0.1:5190/#/p/{p['id']}"}
 

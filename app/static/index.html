@@ -24,7 +24,7 @@
   button.rec { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; padding: 12px 22px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
-  input[type=text], input[type=number], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); }
+  input[type=text], input[type=number], select, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); }
   h1 { font-size: 24px; letter-spacing: -0.02em; margin: 0 0 16px; }
   .muted { color: var(--muted); }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
@@ -122,6 +122,39 @@ function toast(msg, type = "err") {
   } catch (e) { console.error(msg, e); }
 }
 
+/* Desde el PC no hace falta clave. Desde el móvil se entra por la web de Vercel, que abre esta misma página a
+   través del túnel de remoto.cmd con ?k=<clave>; la clave se guarda en este navegador. */
+const ES_LOCAL = ["127.0.0.1", "localhost"].includes(location.hostname);
+const PC = (() => {
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.get("k")) {
+      localStorage.setItem("lt_k", q.get("k"));
+      history.replaceState(null, "", location.pathname + location.hash);
+    }
+    return { k: localStorage.getItem("lt_k") || "" };
+  } catch (_) { return { k: "" }; }
+})();
+function u(path) {
+  try { return ES_LOCAL ? path : path + (path.includes("?") ? "&" : "?") + "k=" + encodeURIComponent(PC.k); }
+  catch (_) { return path; }
+}
+
+function viewConectar(msg) {
+  try {
+    app.innerHTML = `<h1>Conectar con tu PC</h1>
+      <form class="side" id="pcForm" style="max-width:560px">
+        <p class="muted" style="margin:0">${esc(msg || "Abre el enlace que da remoto.cmd en el PC, o escribe aquí la clave (está en data/clave.txt).")}</p>
+        <label>Clave<input type="text" id="pcK" value="${esc(PC.k)}" required></label>
+        <div><button class="btn primary" type="submit">Conectar</button></div>
+      </form>`;
+    $("#pcForm").addEventListener("submit", ev => {
+      try { ev.preventDefault(); localStorage.setItem("lt_k", $("#pcK").value.trim()); location.hash = "#/"; location.reload(); }
+      catch (e) { toast(e.message); }
+    });
+  } catch (e) { toast(e.message); }
+}
+
 async function api(path, opts = {}) {
   try {
     const o = { ...opts };
@@ -129,7 +162,7 @@ async function api(path, opts = {}) {
       o.body = JSON.stringify(o.body);
       o.headers = { "Content-Type": "application/json" };
     }
-    const r = await fetch(path, o);
+    const r = await fetch(u(path), o);
     if (!r.ok) {
       let m = r.statusText;
       try { m = (await r.json()).detail || m; } catch (_) {}
@@ -137,7 +170,7 @@ async function api(path, opts = {}) {
     }
     return await r.json();
   } catch (e) {
-    throw new Error(e.message || "No hay conexión con el servidor");
+    throw new Error(e.message === "Failed to fetch" || !e.message ? "No hay conexión con el servidor" : e.message);
   }
 }
 
@@ -165,12 +198,16 @@ async function route() {
     if (st.ed && st.ed.raf) cancelAnimationFrame(st.ed.raf);
     if (st.rec && st.rec.preview && !st.rec.recording) stopStreams(st.rec.preview);
     const h = location.hash || "#/";
+    if (!ES_LOCAL && (!PC.k || h.startsWith("#/pc"))) return viewConectar();
     if (h.startsWith("#/rec")) return await viewRecorder();
     if (h.startsWith("#/import")) return viewImport();
     const m = h.match(/^#\/p\/([a-z0-9]{8})/);
     if (m) return await viewEditor(m[1]);
     return await viewList();
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    if (!ES_LOCAL && /clave/i.test(e.message)) return viewConectar(e.message);
+    toast(e.message);
+  }
 }
 window.addEventListener("hashchange", route);
 
@@ -224,7 +261,8 @@ function viewImport() {
           <option value="camera">Vídeo de cámara o del móvil</option>
           <option value="screen">Grabación de pantalla</option></select></label>
         <label>Grabación de pantalla aparte (opcional)<input type="file" id="impScreen" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv"></label>
-        <p class="muted" style="font-size:13px;margin:0">Se copia a esta carpeta del ordenador, se transcribe y queda listo para editar igual que una grabación. Nada sale de aquí.</p>
+        <label>Guion (opcional)<textarea id="impGuion" rows="6" placeholder="Pega aquí el texto que lees en el vídeo. La transcripción lo usará para escribir bien nombres y términos técnicos."></textarea></label>
+        <p class="muted" style="font-size:13px;margin:0">Se copia al ordenador donde corre LocalTella, se transcribe y queda listo para editar igual que una grabación.</p>
         <div><button class="btn primary" id="impGo" type="submit">Importar</button> <span id="impUp" class="muted"></span></div>
       </form>`;
     $("#impKind").addEventListener("change", () => {
@@ -243,11 +281,13 @@ async function importVideo(ev) {
     $("#impGo").disabled = true;
     const title = $("#impTitle").value.trim() || main.name.replace(/\.[^.]+$/, "");
     const p = await api("/api/projects", { method: "POST", body: { title } });
-    const fd = new FormData();
-    fd.append($("#impKind").value, main, main.name);
-    if (extra) fd.append("screen", extra, extra.name);
+    const kind = $("#impKind").value;
+    const archivos = [[kind + ".in", main]];
+    if (extra) archivos.push(["screen.in", extra]);
     try {
-      await uploadWithProgress(`/api/projects/${p.id}/import`, fd, pct => { try { $("#impUp").textContent = "Copiando… " + pct + "%"; } catch (_) {} });
+      if ($("#impGuion").value.trim()) await api(`/api/projects/${p.id}/guion`, { method: "PUT", body: { texto: $("#impGuion").value } });
+      await subirArchivos(p.id, archivos, pct => { try { $("#impUp").textContent = "Subiendo… " + pct + "%"; } catch (_) {} });
+      await api(`/api/projects/${p.id}/import`, { method: "POST", body: { nombres: { [kind]: main.name, screen: extra ? extra.name : "" } } });
     } catch (e) {
       await api("/api/projects/" + p.id, { method: "DELETE" }).catch(() => {});
       throw e;
@@ -280,6 +320,7 @@ async function viewRecorder() {
           <label class="chk"><input type="checkbox" id="useCam" checked> Grabar cámara</label>
           <label>Cámara<select id="camSel"></select></label>
           <label>Micrófono<select id="micSel"></select></label>
+          <label>Guion (opcional)<textarea id="recGuion" rows="6" placeholder="Pega el texto que vas a leer. Se queda aquí a la vista mientras grabas y la transcripción lo usa para escribir bien lo que dices."></textarea></label>
           <p class="muted" style="font-size:13px;margin:0">Pantalla y cámara se graban en pistas separadas. Mientras grabas se registran los clics y el ratón para los zooms automáticos.</p>
           <button class="rec" id="go">● Empezar a grabar</button>
         </div>
@@ -355,6 +396,7 @@ async function startRecording() {
     });
     const p = await api("/api/projects", { method: "POST", body: { title: $("#title").value } });
     pid = p.id;
+    if ($("#recGuion").value.trim()) await api(`/api/projects/${pid}/guion`, { method: "PUT", body: { texto: $("#recGuion").value } });
     $("#pv").innerHTML = useCam ? `<video autoplay muted playsinline></video>` : `<span>Grabando sin cámara</span>`;
     if (useCam) $("#pv video").srcObject = camStream;
     await countdown(3);
@@ -426,17 +468,17 @@ async function stopRecording() {
     await api("/api/rec/stop", { method: "POST" }).catch(() => {});
     const bar = $("#recbar");
     bar.innerHTML = `<span>Guardando… <span id="up">0%</span></span>`;
-    const fd = new FormData();
-    fd.append("camera", blobs.camera, "camera.webm");
-    if (blobs.screen) fd.append("screen", blobs.screen, "screen.webm");
+    const archivos = [["camera.webm", blobs.camera]];
+    if (blobs.screen) archivos.push(["screen.webm", blobs.screen]);
     const sv = r.screenStream ? r.screenStream.getVideoTracks()[0].getSettings() : null;
-    fd.append("meta", JSON.stringify({
+    const meta = {
       screenStart: r.tracks.screen ? r.tracks.screen.startedAt : null,
       cameraStart: r.tracks.camera.startedAt,
       clickLogStart: r.clickLogStart,
       screenSize: sv ? { w: sv.width, h: sv.height, surface: sv.displaySurface || null } : null
-    }));
-    await uploadWithProgress(`/api/projects/${r.pid}/upload`, fd, pct => { try { $("#up").textContent = pct + "%"; } catch (_) {} });
+    };
+    await subirArchivos(r.pid, archivos, pct => { try { $("#up").textContent = pct + "%"; } catch (_) {} });
+    await api(`/api/projects/${r.pid}/upload`, { method: "POST", body: { meta } });
     bar.remove();
     location.hash = "#/p/" + r.pid;
   } catch (e) {
@@ -445,22 +487,37 @@ async function stopRecording() {
   }
 }
 
-function uploadWithProgress(url, fd, onp) {
+function postConProgreso(url, cuerpo, onp) {
   return new Promise((res, rej) => {
     try {
       const x = new XMLHttpRequest();
-      x.open("POST", url);
-      x.upload.onprogress = e => { if (e.lengthComputable) onp(Math.round(e.loaded / e.total * 100)); };
+      x.open("POST", u(url));
+      x.upload.onprogress = e => { try { onp(e.loaded); } catch (_) {} };
       x.onload = () => {
         if (x.status < 300) return res();
         let m = "El servidor respondió " + x.status;
         try { m = JSON.parse(x.responseText).detail || m; } catch (_) {}
         rej(new Error(m));
       };
-      x.onerror = () => rej(new Error("Fallo de red al subir al servidor local"));
-      x.send(fd);
+      x.onerror = () => rej(new Error("Fallo de red al subir al PC"));
+      x.send(cuerpo);
     } catch (e) { rej(e); }
   });
+}
+
+/* Sube archivos en trozos de 50 MB ([[nombre en el PC, archivo], …]); onp recibe el % total. */
+async function subirArchivos(pid, archivos, onp) {
+  const TROZO = 50 * 1024 * 1024;
+  const total = archivos.reduce((t, [, f]) => t + f.size, 0) || 1;
+  let hecho = 0;
+  for (const [nombre, f] of archivos) {
+    let pos = 0;
+    do {
+      const trozo = f.slice(pos, pos + TROZO);
+      await postConProgreso(`/api/projects/${pid}/part?f=${nombre}&pos=${pos}`, trozo, l => onp(Math.min(100, Math.round((hecho + l) / total * 100))));
+      hecho += trozo.size; pos += trozo.size;
+    } while (pos < f.size);
+  }
 }
 
 /* ---------------- editor ---------------- */
@@ -494,15 +551,16 @@ function renderEditor() {
   try {
     const { p } = st.ed;
     const m = `/media/${p.id}/`;
+    const mk = ES_LOCAL ? "" : "?k=" + encodeURIComponent(PC.k);
     app.innerHTML = `
       <div class="edhead"><a class="btn" href="#/">←</a><input type="text" id="etitle" value="${esc(p.title)}" aria-label="Título"></div>
       <div class="editor">
         <div>
           <div class="stage l-${p.layout}" id="stage">
-            ${p.has_screen ? `<video id="vs" src="${m}screen.mp4" muted playsinline preload="auto"></video>` : ""}
-            ${p.has_camera ? `<video id="vc" src="${m}camera.mp4" muted playsinline preload="auto" onloadedmetadata="try { this.parentNode.classList.toggle('vert', this.videoHeight > this.videoWidth); } catch (e) {}"></video>` : ""}
+            ${p.has_screen ? `<video id="vs" src="${m}screen.mp4${mk}" muted playsinline preload="auto"></video>` : ""}
+            ${p.has_camera ? `<video id="vc" src="${m}camera.mp4${mk}" muted playsinline preload="auto" onloadedmetadata="try { this.parentNode.classList.toggle('vert', this.videoHeight > this.videoWidth); } catch (e) {}"></video>` : ""}
           </div>
-          <audio id="va" src="${m}audio.m4a" preload="auto"></audio>
+          <audio id="va" src="${m}audio.m4a${mk}" preload="auto"></audio>
           <div class="controls">
             <button class="primary" id="play">▶ Reproducir</button>
             <span class="time" id="tm">0:00</span>
@@ -552,7 +610,15 @@ function renderEditor() {
             <div class="row"><span class="lbl">Exportar</span>
               <select id="res"><option value="1080">MP4 1080p</option><option value="4k">MP4 4K</option></select>
               <button class="primary" id="export">Exportar</button>
-              <a class="btn" href="/api/projects/${p.id}/srt" download="${esc(p.title)}.srt">Descargar SRT</a>
+              <a class="btn" href="${u(`/api/projects/${p.id}/srt`)}" download="${esc(p.title)}.srt">Descargar SRT</a>
+            </div>
+            <div class="row"><span class="lbl">Guion</span>
+              <button id="guionBtn">Pegar o cambiar guion…</button>
+              <span class="muted" style="font-size:13px">Corrige la transcripción con el texto que leíste</span>
+            </div>
+            <div class="row" id="guionBox" hidden style="flex-direction:column;align-items:stretch">
+              <textarea id="guionTxt" rows="8" placeholder="Pega aquí el guion"></textarea>
+              <div><button class="primary" id="guionGo">Guardar y volver a transcribir</button></div>
             </div>
             <div id="exp"></div>
           </div>
@@ -774,6 +840,20 @@ function wireEditor() {
     $("#corner").addEventListener("change", e => { try { save({ bubble: { ...st.ed.p.bubble, corner: e.target.value } }, false); placeBubble(); } catch (err) { toast(err.message); } });
     $("#bsize").addEventListener("input", e => { try { save({ bubble: { ...st.ed.p.bubble, size: +e.target.value } }, false); placeBubble(); } catch (err) { toast(err.message); } });
     $("#export").addEventListener("click", startExport);
+    $("#guionBtn").addEventListener("click", async () => {
+      try {
+        const box = $("#guionBox");
+        box.hidden = !box.hidden;
+        if (!box.hidden) $("#guionTxt").value = (await api(`/api/projects/${p.id}/guion`)).texto || "";
+      } catch (e) { toast(e.message); }
+    });
+    $("#guionGo").addEventListener("click", async () => {
+      try {
+        $("#guionGo").disabled = true;
+        await api(`/api/projects/${p.id}/guion`, { method: "PUT", body: { texto: $("#guionTxt").value, rehacer: true } });
+        viewEditor(p.id);
+      } catch (e) { toast("No se pudo guardar el guion: " + e.message); try { $("#guionGo").disabled = false; } catch (_) {} }
+    });
     renderOverlays();
     api("/api/brand").then(b => { try { $("#brandUrl").value = b.url || ""; } catch (_) {} }).catch(() => {});
     $("#brandUrl").addEventListener("change", async e => {
@@ -875,8 +955,8 @@ function renderExport() {
     const que = x.kind === "short" ? "Short 9:16" : "vídeo";
     if (x.status === "running") el.innerHTML = `<p class="muted" style="margin:0 0 6px">${esc(x.message || "Exportando…")} ${que} ${x.res === "4k" ? "4K" : "1080p"} · ${x.progress || 0}%</p><div class="progress"><div style="width:${x.progress || 0}%"></div></div>`;
     else if (x.status === "done") el.innerHTML = `<div class="row"><span class="pill ready">${x.kind === "short" ? "Short" : "Vídeo"} exportado (${fmt(x.duration)})</span>
-        <a class="btn primary" href="/media/${st.ed.p.id}/${encodeURIComponent(x.file)}" download>⬇ MP4</a>
-        <a class="btn" href="/media/${st.ed.p.id}/${encodeURIComponent(x.srt)}" download>⬇ SRT</a></div>`;
+        <a class="btn primary" href="${u(`/media/${st.ed.p.id}/${encodeURIComponent(x.file)}`)}" download>⬇ MP4</a>
+        <a class="btn" href="${u(`/media/${st.ed.p.id}/${encodeURIComponent(x.srt)}`)}" download>⬇ SRT</a></div>`;
     else if (x.status === "error") el.innerHTML = `<p class="pill error" style="white-space:pre-wrap">Error al exportar: ${esc(x.error)}</p>`;
   } catch (e) { console.error(e); }
 }

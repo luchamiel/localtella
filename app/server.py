@@ -1,5 +1,5 @@
 """LocalTella: servidor local (FastAPI) en http://127.0.0.1:5190"""
-import ctypes, json, os, shutil, threading
+import ctypes, json, os, secrets, threading
 
 if os.name == "nt":  # coordenadas de ratón en píxeles reales, igual que la captura de pantalla
     try:
@@ -7,14 +7,26 @@ if os.name == "nt":  # coordenadas de ratón en píxeles reales, igual que la ca
     except Exception:
         pass
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import clicklog, core
 
 app = FastAPI(title="LocalTella")
 STATIC = core.ROOT / "app" / "static"
+CLAVE = core.clave()
+
+
+@app.middleware("http")
+async def pedir_clave(request: Request, call_next):
+    """Desde este PC no hace falta clave. Desde fuera (el móvil, por el túnel de Cloudflare) sí: ?k=<clave>."""
+    remoto = "cf-connecting-ip" in request.headers or (request.client and request.client.host not in ("127.0.0.1", "::1"))
+    if remoto and request.method != "OPTIONS" and request.url.path.startswith(("/api", "/media")):
+        if not secrets.compare_digest(request.query_params.get("k", ""), CLAVE):
+            return JSONResponse({"detail": "Clave incorrecta. Abre otra vez el enlace que da remoto.cmd"}, 401)
+    return await call_next(request)
+
 
 # Trabajos que se quedaron a medias si el servidor se cerró.
 for _p in core.list_projects():
@@ -56,7 +68,10 @@ def project(pid: str):
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: str):
     _get(pid)
-    core.delete(pid)
+    try:
+        core.delete(pid)
+    except OSError:
+        raise HTTPException(409, "No se puede borrar mientras se procesa. Espera a que termine y vuelve a intentarlo")
     return {"ok": True}
 
 
@@ -88,16 +103,34 @@ def rec_stop():
     return {"events": clicklog.stop()}
 
 
+PARTES = {"camera.webm", "screen.webm", "camera.in", "screen.in"}
+
+
+@app.post("/api/projects/{pid}/part")
+async def part(pid: str, request: Request, f: str, pos: int = 0):
+    """Recibe un archivo por trozos (el túnel no deja pasar peticiones de más de 100 MB)."""
+    _get(pid)
+    if f not in PARTES:
+        raise HTTPException(400, "Archivo no válido")
+    ruta = core.DATA / pid / f
+    if pos == 0:
+        ruta.unlink(missing_ok=True)
+    if (ruta.stat().st_size if ruta.exists() else 0) != pos:
+        raise HTTPException(409, "Se perdió un trozo del archivo. Vuelve a intentarlo")
+    with open(ruta, "ab") as fh:
+        async for c in request.stream():
+            fh.write(c)
+    return {"size": ruta.stat().st_size}
+
+
 @app.post("/api/projects/{pid}/upload")
-async def upload(pid: str, camera: UploadFile = File(...), screen: UploadFile | None = File(None), meta: str = Form("{}")):
+def upload(pid: str, body: dict = Body({})):
+    """Cierra una grabación del navegador cuyas pistas ya llegaron por /part."""
     _get(pid)
     d = core.DATA / pid
-    with open(d / "camera.webm", "wb") as f:
-        shutil.copyfileobj(camera.file, f, 1024 * 1024)
-    if screen is not None:
-        with open(d / "screen.webm", "wb") as f:
-            shutil.copyfileobj(screen.file, f, 1024 * 1024)
-    datos = json.loads(meta or "{}")
+    if not (d / "camera.webm").exists():
+        raise HTTPException(400, "No llegó la grabación")
+    datos = body.get("meta") or {}
     (d / "meta.json").write_text(json.dumps(datos), encoding="utf-8")
     core.update(pid, status="processing", message="Recibido. Procesando…")
     threading.Thread(target=core.process, args=(pid, datos), daemon=True).start()
@@ -105,23 +138,39 @@ async def upload(pid: str, camera: UploadFile = File(...), screen: UploadFile | 
 
 
 @app.post("/api/projects/{pid}/import")
-async def import_video(pid: str, camera: UploadFile | None = File(None), screen: UploadFile | None = File(None)):
-    """Importa vídeos ya grabados: 'camera' es el vídeo principal (con tu voz) y 'screen', una grabación de pantalla."""
+def import_video(pid: str, body: dict = Body({})):
+    """Importa vídeos ya grabados que llegaron por /part: camera.in (el principal, con tu voz) y screen.in."""
     _get(pid)
-    if camera is None and screen is None:
-        raise HTTPException(400, "Elige al menos un vídeo")
     d = core.DATA / pid
-    for pista, up in (("camera", camera), ("screen", screen)):
-        if up is not None:
-            with open(d / f"{pista}.in", "wb") as f:
-                shutil.copyfileobj(up.file, f, 1024 * 1024)
-            if not core.tiene_video(d / f"{pista}.in") and not core.tiene_audio(d / f"{pista}.in"):
-                (d / f"{pista}.in").unlink(missing_ok=True)
-                raise HTTPException(400, f"{up.filename} no parece un vídeo")
+    nombres = body.get("nombres") or {}
+    if not any((d / f"{x}.in").exists() for x in ("camera", "screen")):
+        raise HTTPException(400, "Elige al menos un vídeo")
+    for pista in ("camera", "screen"):
+        f = d / f"{pista}.in"
+        if f.exists() and not core.tiene_video(f) and not core.tiene_audio(f):
+            f.unlink(missing_ok=True)
+            raise HTTPException(400, f"{nombres.get(pista, pista)} no parece un vídeo")
     (d / "meta.json").write_text(json.dumps({"imported": True}), encoding="utf-8")
     core.update(pid, status="processing", message="Importado. Procesando…")
     threading.Thread(target=core.process, args=(pid, {"imported": True}), daemon=True).start()
     return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/guion")
+def get_guion(pid: str):
+    _get(pid)
+    return {"texto": core.guion(pid)}
+
+
+@app.put("/api/projects/{pid}/guion")
+def put_guion(pid: str, body: dict = Body(...)):
+    """Guarda el guion. Con rehacer=true y el proyecto listo, vuelve a transcribir usándolo."""
+    p = _get(pid)
+    core.set_guion(pid, str(body.get("texto") or ""))
+    if body.get("rehacer") and p["status"] in ("ready", "error") and (core.DATA / pid / "audio.m4a").exists():
+        core.update(pid, status="processing", message="Transcribiendo con el guion…")
+        threading.Thread(target=core.retranscribir, args=(pid,), daemon=True).start()
+    return core.load(pid)
 
 
 @app.post("/api/projects/{pid}/reprocess")

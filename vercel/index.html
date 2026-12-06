@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LocalTella</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1b2d;color:#e8edf4;font:16px system-ui,sans-serif}
+  main{max-width:460px;padding:24px}h1{margin:0 0 8px}b{color:#c98a5a}p{color:#9fb0c6;line-height:1.5}
+  input{width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #33465f;background:#16243a;color:inherit;font:inherit}
+  button{margin-top:12px;width:100%;padding:12px;border:0;border-radius:8px;background:#c98a5a;color:#0f1b2d;font:600 16px system-ui}
+</style></head>
+<body><main>
+  <h1>Local<b>Tella</b></h1>
+  <p id="msg">Conectando con tu PC…</p>
+  <form id="f" hidden><p>En el PC, con LocalTella arrancado, abre <b>remoto.cmd</b> y pega aquí el enlace que te da (o ábrelo directamente).</p>
+    <input id="l" type="url" placeholder="https://localtella.vercel.app/?pc=…" required><button>Abrir</button></form>
+</main>
+<script>
+/* Puerta de entrada fija: recuerda la dirección del túnel de tu PC y la clave, y abre LocalTella allí.
+   Los vídeos no pasan por Vercel: van directos del móvil a tu PC. */
+function abrir(pc, k) {
+  try {
+    localStorage.setItem("lt_pc", pc); localStorage.setItem("lt_k", k);
+    location.replace(pc.replace(/\/+$/, "") + "/?k=" + encodeURIComponent(k));
+  } catch (e) { document.getElementById("msg").textContent = "Error: " + e.message; }
+}
+try {
+  const q = new URLSearchParams(location.search);
+  if (q.get("pc")) abrir(q.get("pc"), q.get("k") || "");
+  else if (localStorage.getItem("lt_pc")) {
+    const pc = localStorage.getItem("lt_pc"), k = localStorage.getItem("lt_k") || "";
+    fetch(pc + "/", { mode: "no-cors" }).then(() => abrir(pc, k)).catch(() => {
+      document.getElementById("msg").textContent = "Tu PC no responde en la última dirección. Puede que remoto.cmd se haya cerrado o haya dado un enlace nuevo.";
+      document.getElementById("f").hidden = false;
+    });
+  } else { document.getElementById("msg").textContent = ""; document.getElementById("f").hidden = false; }
+  document.getElementById("f").addEventListener("submit", ev => {
+    try {
+      ev.preventDefault();
+      const l = new URL(document.getElementById("l").value.trim());
+      if (l.searchParams.get("pc")) abrir(l.searchParams.get("pc"), l.searchParams.get("k") || "");
+      else document.getElementById("msg").textContent = "Ese enlace no es el de remoto.cmd.";
+    } catch (e) { document.getElementById("msg").textContent = "Enlace no válido."; }
+  });
+} catch (e) { document.getElementById("msg").textContent = "Error: " + e.message; }
+</script>
+</body></html>

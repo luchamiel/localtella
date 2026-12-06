@@ -1,6 +1,6 @@
 """Lógica de LocalTella: proyectos, procesado, transcripción, cortes y exportación.
 Todo corre en local: ffmpeg, faster-whisper en la GPU y auto-editor."""
-import hashlib, json, os, re, shutil, subprocess, sys, threading, time, uuid
+import difflib, hashlib, json, os, re, shutil, subprocess, sys, threading, time, uuid
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -22,6 +22,15 @@ MULETILLAS_DOBLES = {("o", "sea"), ("en", "plan"), ("pues", "nada")}
 
 
 # ---------- proyectos ----------
+
+def clave() -> str:
+    """Clave para entrar desde fuera del PC (la web de Vercel). Se crea la primera vez en data/clave.txt."""
+    f = ROOT / "data" / "clave.txt"
+    if not f.exists() or not f.read_text(encoding="utf-8").strip():
+        import secrets
+        f.write_text(secrets.token_urlsafe(16), encoding="utf-8")
+    return f.read_text(encoding="utf-8").strip()
+
 
 def _pdir(pid: str) -> Path:
     if not re.fullmatch(r"[a-z0-9]{8}", pid or ""):
@@ -208,7 +217,7 @@ def process(pid: str, meta: dict):
         update(pid, has_screen=has_screen, has_camera=has_camera, duration=dur,
                screen_size=meta.get("screenSize"), layout="bubble" if has_screen and has_camera else ("screen" if has_screen else "camera"),
                message="Transcribiendo con Whisper (GPU)…")
-        words = transcribe(d / "audio.m4a")
+        words = transcribe(d / "audio.m4a", guion(pid))
         (d / "transcript.json").write_text(json.dumps({"words": words}, ensure_ascii=False), encoding="utf-8")
         update(pid, message="Buscando silencios…")
         update(pid, silence_candidates=sin_palabras([c for c in detect_silences(d / "audio.m4a") if c[0] < dur], words),
@@ -262,11 +271,16 @@ def _fantasma(seg) -> bool:
     return seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8
 
 
-def transcribe(audio: Path) -> list:
+def transcribe(audio: Path, texto_guion: str = "") -> list:
+    # Con guion, Whisper lo recibe como contexto (sus primeras palabras caben en el prompt) y después se
+    # corrige cada palabra contra el guion. Sin guion, el prompt le enseña a escribir las muletillas.
+    prompt = "Eh, em, o sea, mmm… bueno, vale. Transcripción literal con muletillas."
+    if texto_guion.strip():
+        prompt = "Eh, em… " + " ".join(texto_guion.split()[:120])
     with _gpu:
         segs, _ = _get_model().transcribe(
             str(audio), language="es", word_timestamps=True, vad_filter=True, condition_on_previous_text=False,
-            initial_prompt="Eh, em, o sea, mmm… bueno, vale. Transcripción literal con muletillas.")
+            initial_prompt=prompt)
         words = []
         for s in segs:
             if _fantasma(s):
@@ -274,7 +288,60 @@ def transcribe(audio: Path) -> list:
             for w in s.words or []:
                 if w.word.strip():
                     words.append({"i": len(words), "w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3)})
-    return words
+    return ajustar_a_guion(words, texto_guion)
+
+
+def guion(pid: str) -> str:
+    f = _pdir(pid) / "guion.txt"
+    return f.read_text(encoding="utf-8") if f.exists() else ""
+
+
+def set_guion(pid: str, texto: str):
+    (_pdir(pid) / "guion.txt").write_text(texto or "", encoding="utf-8")
+
+
+def ajustar_a_guion(words: list, texto_guion: str) -> list:
+    """Corrige lo que Whisper oyó mal usando el guion, sin tocar los tiempos ni las muletillas.
+    Las palabras que coinciden toman la ortografía del guion; los tramos cortos que no coinciden se sustituyen
+    por las palabras del guion repartidas en el mismo tiempo; lo que dijiste fuera del guion se queda tal cual."""
+    g = texto_guion.split()
+    if not g or not words:
+        return words
+    a, b = [_norm(w["w"]) for w in words], [_norm(x) for x in g]
+    res = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        tramo = words[i1:i2]
+        n, m = i2 - i1, j2 - j1
+        if op == "equal":
+            res += [{**w, "w": g[j1 + k]} for k, w in enumerate(tramo)]
+        elif (op == "replace" and n <= 6 and m <= 6 and m <= 2 * n and n <= 2 * m
+              and not any(x in MULETILLAS for x in a[i1:i2])):
+            s0, e0 = tramo[0]["s"], tramo[-1]["e"]
+            pesos = [len(x) + 1 for x in g[j1:j2]]
+            t = s0
+            for x, pz in zip(g[j1:j2], pesos):
+                fin = t + (e0 - s0) * pz / sum(pesos)
+                res.append({"w": x, "s": round(t, 3), "e": round(fin, 3)})
+                t = fin
+        else:  # palabras dichas fuera del guion ("delete") se quedan; las del guion no dichas ("insert") no
+            res += tramo
+    return [{**w, "i": k} for k, w in enumerate(res)]
+
+
+def retranscribir(pid: str):
+    """Vuelve a transcribir con el guion actual sin perder lo ya editado (las palabras borradas se mapean por tiempo)."""
+    d = _pdir(pid)
+    try:
+        p = update(pid, status="processing", message="Transcribiendo con el guion…")
+        viejas = transcript(pid)["words"]
+        borr = [(w["s"], w["e"]) for w in viejas if w["i"] in set(p.get("deleted") or [])]
+        words = transcribe(d / "audio.m4a", guion(pid))
+        (d / "transcript.json").write_text(json.dumps({"words": words}, ensure_ascii=False), encoding="utf-8")
+        nuevas = [w["i"] for w in words if any(s <= (w["s"] + w["e"]) / 2 <= e for s, e in borr)]
+        update(pid, deleted=nuevas, silence_candidates=sin_palabras(detect_silences(d / "audio.m4a"), words),
+               status="ready", message="")
+    except Exception as e:
+        update(pid, status="error", message=f"Error al transcribir: {e}")
 
 
 def sin_palabras(silencios: list, words: list, minimo=0.4) -> list:
