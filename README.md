@@ -37,15 +37,6 @@ Usa la GPU NVIDIA si la hay (Whisper large-v3-turbo int8, ~2,5 GB de VRAM); si n
 Para tocar las plantillas: `cd remotion && npx remotion studio`. Los datos de marca (nombre, web, llamada a la
 acción) están en `brand.json` o en la herramienta MCP `set_brand`.
 
-## Usar desde el móvil
-
-Con LocalTella arrancado en el PC, abre `movil.cmd`. Instala Tailscale si falta, te pide iniciar sesión y
-publica LocalTella **solo dentro de tu red privada** con una dirección `https://<tu-pc>.<algo>.ts.net`. En el
-móvil instala la app Tailscale con la misma cuenta y abre esa dirección: puedes importar vídeos de la galería,
-grabar con la cámara del móvil, editar y descargar el resultado. El PC hace todo el trabajo y tiene que estar
-encendido. Los vídeos no pasan por ningún servidor de terceros. Desde el navegador del móvil no se puede grabar
-la pantalla.
-
 ## Datos
 
 Cada grabación vive en `data/projects/<id>/`: pistas originales (`*.webm` grabadas, `*.in` importadas), pistas normalizadas
