@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+python-multipart
+faster-whisper
+av<16
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+auto-editor
+pynput
+pillow
+fastmcp

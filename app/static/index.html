@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalTella</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1b1d22; --muted: #6b6f78; --line: #e4e2dc;
+    --accent: #3b5bdb; --accent-ink: #ffffff; --danger: #c92a2a; --stage: #0f1115; --cut: #d9480f;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header.top { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header.top .logo { font-weight: 700; letter-spacing: -0.02em; font-size: 18px; text-decoration: none; color: var(--ink); }
+  header.top .logo span { color: var(--accent); }
+  header.top .sp { flex: 1; }
+  main { max-width: 1320px; margin: 0 auto; padding: 24px; }
+  button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 8px 14px; border-radius: 9px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { border-color: #c9c6bd; }
+  button.primary, .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button.rec { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; padding: 12px 22px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  input[type=text], input[type=number], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); }
+  h1 { font-size: 24px; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .muted { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; }
+  .card:hover { border-color: #c9c6bd; }
+  .card .t { font-weight: 600; }
+  .card .row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eef1fb; color: var(--accent); }
+  .pill.error { background: #fdecec; color: var(--danger); }
+  .pill.ready { background: #e9f6ec; color: #2b8a3e; }
+  .empty { text-align: center; padding: 60px 20px; border: 1px dashed var(--line); border-radius: var(--radius); }
+
+  /* Grabador */
+  .recwrap { display: grid; grid-template-columns: 1fr 340px; gap: 24px; }
+  .preview { position: relative; aspect-ratio: 16/9; background: var(--stage); border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; color: #8a8f99; }
+  .preview video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  .side { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .side label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  .side .chk { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 15px; }
+  .countdown { position: fixed; inset: 0; background: rgba(15,17,21,.75); display: grid; place-items: center; font-size: 140px; color: #fff; font-weight: 700; z-index: 50; }
+  .recbar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 99px; padding: 10px 12px 10px 20px; display: flex; gap: 14px; align-items: center; z-index: 40; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+  .recbar .dot { width: 10px; height: 10px; border-radius: 50%; background: #ff4d4f; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .progress { height: 8px; background: #ecebe6; border-radius: 99px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--accent); transition: width .3s; }
+
+  /* Editor */
+  .edhead { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+  .edhead input { font-size: 20px; font-weight: 600; border-color: transparent; background: transparent; flex: 1; padding: 4px 8px; }
+  .edhead input:hover, .edhead input:focus { border-color: var(--line); background: var(--panel); }
+  .editor { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .stage { position: relative; aspect-ratio: 16/9; background: var(--stage); border-radius: var(--radius); overflow: hidden; }
+  .stage video { position: absolute; background: var(--stage); }
+  .stage #vs { inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage #vc { object-fit: cover; }
+  .l-screen #vc { display: none; }
+  .l-camera #vs { display: none; }
+  .l-camera #vc { inset: 0; width: 100%; height: 100%; }
+  .l-bubble #vc { border-radius: 50%; box-shadow: 0 0 0 3px rgba(255,255,255,.92); }
+  .l-split #vs { width: 68%; }
+  .l-split #vc { right: 0; top: 0; width: 32%; height: 100%; }
+  .controls { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+  .controls .time { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .tools { display: flex; flex-direction: column; gap: 14px; }
+  .tools .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tools .lbl { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); width: 100%; }
+  .transcript { max-height: calc(100vh - 210px); overflow: auto; line-height: 2; font-size: 16px; user-select: text; }
+  .transcript .hint { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 10px; position: sticky; top: -16px; background: var(--panel); padding: 6px 0; }
+  .w { border-radius: 4px; padding: 1px 1px; cursor: pointer; }
+  .w:hover { background: #eef1fb; }
+  .w.del { text-decoration: line-through; color: #b0b3ba; text-decoration-color: var(--cut); }
+  .w.now { background: #ffe8a3; }
+  .w.filler:not(.del) { border-bottom: 2px dotted var(--cut); }
+  .sil { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 6px; margin: 0 3px; border-radius: 99px; background: #f1f0ec; color: var(--muted); cursor: pointer; vertical-align: middle; user-select: none; }
+  .sil.on { background: #fff0e6; color: var(--cut); text-decoration: line-through; }
+  .stats { font-size: 13px; color: var(--muted); }
+  .toast { position: fixed; top: 16px; right: 16px; z-index: 100; background: var(--ink); color: #fff; padding: 12px 16px; border-radius: 10px; max-width: 420px; box-shadow: 0 8px 30px rgba(0,0,0,.2); }
+  .toast.err { background: var(--danger); }
+  .center { display: grid; place-items: center; min-height: 40vh; text-align: center; gap: 12px; }
+  .spinner { width: 36px; height: 36px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 960px) { .recwrap, .editor { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="#/">Local<span>Tella</span></a>
+  <span class="muted">Todo se queda en este ordenador</span>
+  <span class="sp"></span>
+  <a class="btn primary" href="#/rec">● Nueva grabación</a>
+</header>
+<main id="app"></main>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const app = $("#app");
+const st = { pollTimer: null, rec: null, ed: null };
+
+function toast(msg, type = "err") {
+  try {
+    const t = document.createElement("div");
+    t.className = "toast " + type;
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), type === "err" ? 6000 : 3000);
+  } catch (e) { console.error(msg, e); }
+}
+
+async function api(path, opts = {}) {
+  try {
+    const o = { ...opts };
+    if (o.body && !(o.body instanceof FormData) && typeof o.body !== "string") {
+      o.body = JSON.stringify(o.body);
+      o.headers = { "Content-Type": "application/json" };
+    }
+    const r = await fetch(path, o);
+    if (!r.ok) {
+      let m = r.statusText;
+      try { m = (await r.json()).detail || m; } catch (_) {}
+      throw new Error(m);
+    }
+    return await r.json();
+  } catch (e) {
+    throw new Error(e.message || "No hay conexión con el servidor");
+  }
+}
+
+function esc(s) {
+  try { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  catch (e) { return ""; }
+}
+
+function fmt(t) {
+  try {
+    t = Math.max(0, t || 0);
+    const m = Math.floor(t / 60), s = Math.floor(t % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
+  } catch (e) { return "0:00"; }
+}
+
+function stopPoll() {
+  try { if (st.pollTimer) clearTimeout(st.pollTimer); st.pollTimer = null; } catch (e) { console.error(e); }
+}
+
+/* ---------------- router ---------------- */
+async function route() {
+  try {
+    stopPoll();
+    if (st.ed && st.ed.raf) cancelAnimationFrame(st.ed.raf);
+    if (st.rec && st.rec.preview && !st.rec.recording) stopStreams(st.rec.preview);
+    const h = location.hash || "#/";
+    if (h.startsWith("#/rec")) return await viewRecorder();
+    const m = h.match(/^#\/p\/([a-z0-9]{8})/);
+    if (m) return await viewEditor(m[1]);
+    return await viewList();
+  } catch (e) { toast(e.message); }
+}
+window.addEventListener("hashchange", route);
+
+/* ---------------- lista ---------------- */
+const ESTADOS = { recording: "Sin grabar", processing: "Procesando", ready: "Listo", error: "Error" };
+
+async function viewList() {
+  try {
+    const ps = await api("/api/projects");
+    if (!ps.length) {
+      app.innerHTML = `<div class="empty"><h1>Aún no hay grabaciones</h1>
+        <p class="muted">Graba tu pantalla, tu cámara o las dos. Después edita el vídeo tachando palabras.</p>
+        <p><a class="btn primary" href="#/rec">● Grabar el primer vídeo</a></p></div>`;
+      return;
+    }
+    app.innerHTML = `<h1>Tus grabaciones</h1><div class="grid">${ps.map(p => `
+      <div class="card" data-id="${p.id}">
+        <div class="t">${esc(p.title)}</div>
+        <div class="row"><span class="muted">${new Date(p.created).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" })}</span>
+          <span class="pill ${p.status}">${ESTADOS[p.status] || p.status}</span></div>
+        <div class="row"><span class="muted">${p.duration ? fmt(p.duration) : "—"}</span>
+          <button class="danger" data-del="${p.id}">Borrar</button></div>
+      </div>`).join("")}</div>`;
+    app.querySelectorAll(".card").forEach(c => c.addEventListener("click", ev => {
+      try {
+        const del = ev.target.closest("[data-del]");
+        if (del) { ev.stopPropagation(); deleteProject(del.dataset.del); return; }
+        location.hash = "#/p/" + c.dataset.id;
+      } catch (e) { toast(e.message); }
+    }));
+  } catch (e) { app.innerHTML = `<div class="empty">No se pudo cargar la lista: ${esc(e.message)}</div>`; }
+}
+
+async function deleteProject(id) {
+  try {
+    if (!confirm("¿Borrar esta grabación y todos sus archivos? No se puede deshacer.")) return;
+    await api("/api/projects/" + id, { method: "DELETE" });
+    toast("Grabación borrada", "ok");
+    viewList();
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------------- grabador ---------------- */
+function stopStreams(...streams) {
+  try { streams.flat().forEach(s => s && s.getTracks().forEach(t => t.stop())); } catch (e) { console.error(e); }
+}
+
+function pickMime(list) {
+  try { return list.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || ""; } catch (e) { return ""; }
+}
+
+async function viewRecorder() {
+  try {
+    st.rec = { preview: null, recording: false };
+    app.innerHTML = `<h1>Nueva grabación</h1>
+      <div class="recwrap">
+        <div class="preview" id="pv"><span>Vista previa de la cámara</span></div>
+        <div class="side">
+          <label>Título<input type="text" id="title" placeholder="Ej.: Demo del panel de clientes"></label>
+          <label class="chk"><input type="checkbox" id="useScreen" checked> Grabar pantalla</label>
+          <label class="chk"><input type="checkbox" id="useCam" checked> Grabar cámara</label>
+          <label>Cámara<select id="camSel"></select></label>
+          <label>Micrófono<select id="micSel"></select></label>
+          <p class="muted" style="font-size:13px;margin:0">Pantalla y cámara se graban en pistas separadas. Mientras grabas se registran los clics y el ratón para los zooms automáticos.</p>
+          <button class="rec" id="go">● Empezar a grabar</button>
+        </div>
+      </div>`;
+    await refreshDevices();
+    $("#camSel").addEventListener("change", startPreview);
+    $("#useCam").addEventListener("change", startPreview);
+    $("#go").addEventListener("click", startRecording);
+    await startPreview();
+  } catch (e) { toast("No se pudo preparar el grabador: " + e.message); }
+}
+
+async function refreshDevices() {
+  try {
+    let devs = await navigator.mediaDevices.enumerateDevices();
+    if (!devs.some(d => d.label)) {  // sin permiso aún: pedirlo una vez para ver los nombres
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: true }).catch(() => navigator.mediaDevices.getUserMedia({ audio: true }));
+      stopStreams(s);
+      devs = await navigator.mediaDevices.enumerateDevices();
+    }
+    const opt = (d, i, tipo) => `<option value="${d.deviceId}">${esc(d.label || tipo + " " + (i + 1))}</option>`;
+    const cams = devs.filter(d => d.kind === "videoinput"), mics = devs.filter(d => d.kind === "audioinput");
+    $("#camSel").innerHTML = cams.map((d, i) => opt(d, i, "Cámara")).join("") || `<option value="">Sin cámara</option>`;
+    $("#micSel").innerHTML = mics.map((d, i) => opt(d, i, "Micrófono")).join("") || `<option value="">Sin micrófono</option>`;
+    if (!cams.length) $("#useCam").checked = false;
+  } catch (e) { toast("Sin acceso a cámara o micrófono: " + e.message); }
+}
+
+async function startPreview() {
+  try {
+    stopStreams(st.rec.preview);
+    st.rec.preview = null;
+    const pv = $("#pv");
+    if (!$("#useCam").checked) { pv.innerHTML = `<span>Cámara desactivada</span>`; return; }
+    const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: $("#camSel").value ? { exact: $("#camSel").value } : undefined, width: 1280, height: 720 } });
+    st.rec.preview = s;
+    pv.innerHTML = `<video autoplay muted playsinline></video>`;
+    $("video", pv).srcObject = s;
+  } catch (e) { $("#pv").innerHTML = `<span>No se pudo abrir la cámara (${esc(e.message)})</span>`; }
+}
+
+function recordTrack(stream, mimeList, bitrate) {
+  try {
+    const rec = new MediaRecorder(stream, { mimeType: pickMime(mimeList), videoBitsPerSecond: bitrate, audioBitsPerSecond: 160000 });
+    const chunks = [];
+    const out = { rec, startedAt: null };
+    rec.ondataavailable = e => { try { if (e.data && e.data.size) chunks.push(e.data); } catch (err) { console.error(err); } };
+    rec.onstart = () => { out.startedAt = performance.now(); };
+    out.done = new Promise(res => { rec.onstop = () => res(new Blob(chunks, { type: rec.mimeType })); });
+    return out;
+  } catch (e) { throw new Error("El navegador no puede grabar esta pista: " + e.message); }
+}
+
+async function startRecording() {
+  const btn = $("#go");
+  let screenStream = null, camStream = null, pid = null;
+  try {
+    btn.disabled = true;
+    const useScreen = $("#useScreen").checked, useCam = $("#useCam").checked;
+    if (!useScreen && !useCam) throw new Error("Activa la pantalla, la cámara o las dos");
+    if (useScreen) {
+      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false });
+    }
+    stopStreams(st.rec.preview); st.rec.preview = null;
+    camStream = await navigator.mediaDevices.getUserMedia({
+      audio: { deviceId: $("#micSel").value ? { exact: $("#micSel").value } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: useCam ? { deviceId: $("#camSel").value ? { exact: $("#camSel").value } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: 30 } : false
+    });
+    const p = await api("/api/projects", { method: "POST", body: { title: $("#title").value } });
+    pid = p.id;
+    $("#pv").innerHTML = useCam ? `<video autoplay muted playsinline></video>` : `<span>Grabando sin cámara</span>`;
+    if (useCam) $("#pv video").srcObject = camStream;
+    await countdown(3);
+
+    await api("/api/rec/start", { method: "POST", body: { project_id: pid } });
+    const clickLogStart = performance.now();
+    const tracks = {};
+    if (screenStream) tracks.screen = recordTrack(screenStream, ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"], 10_000_000);
+    tracks.camera = recordTrack(camStream, useCam ? ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"] : ["audio/webm;codecs=opus", "audio/webm"], 6_000_000);
+    Object.values(tracks).forEach(t => t.rec.start(1000));
+    st.rec = { ...st.rec, recording: true, pid, tracks, screenStream, camStream, clickLogStart, t0: performance.now() };
+    showRecBar();
+    if (screenStream) screenStream.getVideoTracks()[0].addEventListener("ended", () => stopRecording());
+  } catch (e) {
+    stopStreams(screenStream, camStream);
+    if (pid) api("/api/projects/" + pid, { method: "DELETE" }).catch(() => {});
+    btn.disabled = false;
+    if (e.name === "NotAllowedError") toast("Has cancelado o bloqueado el permiso de pantalla/cámara");
+    else toast(e.message);
+  }
+}
+
+function countdown(n) {
+  return new Promise(res => {
+    try {
+      const el = document.createElement("div");
+      el.className = "countdown";
+      document.body.appendChild(el);
+      const tick = () => {
+        try {
+          if (n === 0) { el.remove(); res(); return; }
+          el.textContent = n--;
+          setTimeout(tick, 1000);
+        } catch (e) { el.remove(); res(); }
+      };
+      tick();
+    } catch (e) { res(); }
+  });
+}
+
+function showRecBar() {
+  try {
+    const bar = document.createElement("div");
+    bar.className = "recbar";
+    bar.id = "recbar";
+    bar.innerHTML = `<span class="dot"></span><span id="rt">0:00</span><button class="rec" id="stop" style="padding:8px 16px">■ Parar</button>`;
+    document.body.appendChild(bar);
+    $("#stop").addEventListener("click", stopRecording);
+    const tick = () => {
+      try {
+        if (!st.rec || !st.rec.recording) return;
+        $("#rt").textContent = fmt((performance.now() - st.rec.t0) / 1000);
+        setTimeout(tick, 500);
+      } catch (e) { console.error(e); }
+    };
+    tick();
+  } catch (e) { toast(e.message); }
+}
+
+async function stopRecording() {
+  const r = st.rec;
+  if (!r || !r.recording) return;
+  try {
+    r.recording = false;
+    Object.values(r.tracks).forEach(t => { if (t.rec.state !== "inactive") t.rec.stop(); });
+    const blobs = {};
+    for (const [k, t] of Object.entries(r.tracks)) blobs[k] = await t.done;
+    stopStreams(r.screenStream, r.camStream);
+    await api("/api/rec/stop", { method: "POST" }).catch(() => {});
+    const bar = $("#recbar");
+    bar.innerHTML = `<span>Guardando… <span id="up">0%</span></span>`;
+    const fd = new FormData();
+    fd.append("camera", blobs.camera, "camera.webm");
+    if (blobs.screen) fd.append("screen", blobs.screen, "screen.webm");
+    const sv = r.screenStream ? r.screenStream.getVideoTracks()[0].getSettings() : null;
+    fd.append("meta", JSON.stringify({
+      screenStart: r.tracks.screen ? r.tracks.screen.startedAt : null,
+      cameraStart: r.tracks.camera.startedAt,
+      clickLogStart: r.clickLogStart,
+      screenSize: sv ? { w: sv.width, h: sv.height, surface: sv.displaySurface || null } : null
+    }));
+    await uploadWithProgress(`/api/projects/${r.pid}/upload`, fd, pct => { try { $("#up").textContent = pct + "%"; } catch (_) {} });
+    bar.remove();
+    location.hash = "#/p/" + r.pid;
+  } catch (e) {
+    toast("No se pudo guardar la grabación: " + e.message);
+    const bar = $("#recbar"); if (bar) bar.remove();
+  }
+}
+
+function uploadWithProgress(url, fd, onp) {
+  return new Promise((res, rej) => {
+    try {
+      const x = new XMLHttpRequest();
+      x.open("POST", url);
+      x.upload.onprogress = e => { if (e.lengthComputable) onp(Math.round(e.loaded / e.total * 100)); };
+      x.onload = () => x.status < 300 ? res() : rej(new Error("El servidor respondió " + x.status));
+      x.onerror = () => rej(new Error("Fallo de red al subir al servidor local"));
+      x.send(fd);
+    } catch (e) { rej(e); }
+  });
+}
+
+/* ---------------- editor ---------------- */
+const MULETILLAS = new Set(["eh","ehh","ehm","em","emm","ehmm","mm","mmm","hm","hmm","ah","ahh","uh","um","umm","eeh","eem"]);
+
+async function viewEditor(id) {
+  try {
+    const p = await api("/api/projects/" + id);
+    if (p.status === "processing" || p.status === "recording") {
+      app.innerHTML = `<div class="center"><div class="spinner"></div><h1>${esc(p.title)}</h1>
+        <p class="muted">${esc(p.message || (p.status === "recording" ? "Esta grabación no llegó a guardarse." : "Procesando…"))}</p>
+        <a class="btn" href="#/">Volver</a></div>`;
+      if (p.status === "processing") st.pollTimer = setTimeout(() => viewEditor(id), 1500);
+      return;
+    }
+    if (p.status === "error") {
+      app.innerHTML = `<div class="center"><h1>${esc(p.title)}</h1><p class="pill error">${esc(p.message)}</p>
+        <div><button class="primary" id="retry">Reintentar el procesado</button> <a class="btn" href="#/">Volver</a></div></div>`;
+      $("#retry").addEventListener("click", async () => {
+        try { await api(`/api/projects/${id}/reprocess`, { method: "POST" }); viewEditor(id); } catch (e) { toast(e.message); }
+      });
+      return;
+    }
+    const tr = await api(`/api/projects/${id}/transcript`);
+    st.ed = { p, words: tr.words, undo: [], saveTimer: null, raf: null };
+    renderEditor();
+  } catch (e) { app.innerHTML = `<div class="empty">No se pudo abrir el proyecto: ${esc(e.message)} <p><a class="btn" href="#/">Volver</a></p></div>`; }
+}
+
+function renderEditor() {
+  try {
+    const { p } = st.ed;
+    const m = `/media/${p.id}/`;
+    app.innerHTML = `
+      <div class="edhead"><a class="btn" href="#/">←</a><input type="text" id="etitle" value="${esc(p.title)}" aria-label="Título"></div>
+      <div class="editor">
+        <div>
+          <div class="stage l-${p.layout}" id="stage">
+            ${p.has_screen ? `<video id="vs" src="${m}screen.mp4" muted playsinline preload="auto"></video>` : ""}
+            ${p.has_camera ? `<video id="vc" src="${m}camera.mp4" muted playsinline preload="auto"></video>` : ""}
+          </div>
+          <audio id="va" src="${m}audio.m4a" preload="auto"></audio>
+          <div class="controls">
+            <button class="primary" id="play">▶ Reproducir</button>
+            <span class="time" id="tm">0:00</span>
+            <span class="sp" style="flex:1"></span>
+            <span class="stats" id="stats"></span>
+          </div>
+          <div class="panel tools">
+            <div class="row"><span class="lbl">Diseño</span>
+              ${[["screen","Solo pantalla",p.has_screen],["camera","Solo cámara",p.has_camera],["bubble","Pantalla + burbuja",p.has_screen&&p.has_camera],["split","Pantalla dividida",p.has_screen&&p.has_camera]]
+                .map(([k,t,ok]) => `<button data-layout="${k}" ${ok?"":"disabled"} class="${p.layout===k?"on":""}">${t}</button>`).join("")}
+            </div>
+            <div class="row" id="bubbleRow" style="${p.layout==="bubble"?"":"display:none"}"><span class="lbl">Burbuja</span>
+              <select id="corner">${[["bl","Abajo izquierda"],["br","Abajo derecha"],["tl","Arriba izquierda"],["tr","Arriba derecha"]].map(([k,t])=>`<option value="${k}" ${p.bubble.corner===k?"selected":""}>${t}</option>`).join("")}</select>
+              <label class="muted" style="display:flex;gap:8px;align-items:center">Tamaño <input type="range" id="bsize" min="0.15" max="0.45" step="0.01" value="${p.bubble.size}"></label>
+            </div>
+            <div class="row"><span class="lbl">Limpieza</span>
+              <button id="clean" title="Quita muletillas (eh, em, o sea…) y silencios largos">✨ Limpiar</button>
+              <button id="strike" title="Tacha o recupera la selección (tecla Supr)">Tachar selección</button>
+              <button id="undo" title="Ctrl+Z">Deshacer</button>
+              <button id="reset" class="danger">Quitar todos los cortes</button>
+            </div>
+            <div class="row"><span class="lbl">Extras <span style="text-transform:none;letter-spacing:0">(se ven en el vídeo exportado)</span></span>
+              <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="capOn" ${p.captions && p.captions.enabled ? "checked" : ""}> Subtítulos en el vídeo</label>
+              <select id="capStyle"><option value="clean" ${p.captions && p.captions.style === "bold" ? "" : "selected"}>Clásicos</option><option value="bold" ${p.captions && p.captions.style === "bold" ? "selected" : ""}>Grandes (redes)</option></select>
+              <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="zoomOn" ${(p.zooms || []).length ? "checked" : ""} ${p.has_screen ? "" : "disabled"}> Zoom en los clics <span class="muted" id="zoomN">${(p.zooms || []).length ? "(" + p.zooms.length + ")" : ""}</span></label>
+            </div>
+            <div class="row"><span class="lbl">Rótulos de marca (Michel AI Solutions)</span>
+              <input type="text" id="introTitle" placeholder="Título de la intro (vacío = sin intro)" value="${esc(p.intro ? p.intro.title : "")}" style="flex:1;min-width:220px">
+              <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="outroOn" ${p.outro ? "checked" : ""}> Cierre</label>
+              <input type="text" id="brandUrl" placeholder="Web del cierre" style="width:190px">
+            </div>
+            <div class="row">
+              <select id="ovType"><option value="lower_third">Rótulo</option><option value="callout">Destacado</option></select>
+              <input type="text" id="ovText" placeholder="Texto (p. ej. tu nombre o un dato clave)" style="flex:1;min-width:180px">
+              <input type="text" id="ovSub" placeholder="Subtítulo / etiqueta" style="width:170px">
+              <button id="ovAdd" title="Se añade en el punto donde está el vídeo ahora">＋ Añadir aquí</button>
+            </div>
+            <div class="row" id="ovList"></div>
+            <div class="row"><span class="lbl">Short vertical 9:16</span>
+              <button id="shMarkA">Marcar inicio</button>
+              <input type="number" id="shStart" min="0" step="0.1" value="0" style="width:90px" aria-label="Inicio (s)">
+              <span class="muted">→</span>
+              <input type="number" id="shEnd" min="0" step="0.1" value="${Math.min(60, p.duration).toFixed(1)}" style="width:90px" aria-label="Fin (s)">
+              <button id="shMarkB">Marcar fin</button>
+              <button class="primary" id="shExport">Exportar Short</button>
+            </div>
+            <div class="row"><span class="lbl">Exportar</span>
+              <select id="res"><option value="1080">MP4 1080p</option><option value="4k">MP4 4K</option></select>
+              <button class="primary" id="export">Exportar</button>
+              <a class="btn" href="/api/projects/${p.id}/srt" download="${esc(p.title)}.srt">Descargar SRT</a>
+            </div>
+            <div id="exp"></div>
+          </div>
+        </div>
+        <div class="panel transcript" id="tr"></div>
+      </div>`;
+    renderTranscript();
+    renderExport();
+    placeBubble();
+    updateStats();
+    wireEditor();
+    if (p.export && p.export.status === "running") pollExport();
+  } catch (e) { toast("Error al pintar el editor: " + e.message); }
+}
+
+function renderTranscript() {
+  try {
+    const { p, words } = st.ed;
+    const tr = $("#tr");
+    if (!words.length) { tr.innerHTML = `<p class="muted">No se ha detectado voz en esta grabación.</p>`; return; }
+    const del = new Set(p.deleted);
+    const on = new Set(p.silences.map(s => s[0].toFixed(2)));
+    const cands = [...p.silence_candidates].sort((a, b) => a[0] - b[0]);
+    let ci = 0, html = `<div class="hint">Haz clic en una palabra para ir a ese momento. Selecciona texto y pulsa <b>Supr</b> para tacharlo (o doble clic en una palabra). Las palabras con subrayado punteado son muletillas.</div>`;
+    for (const w of words) {
+      while (ci < cands.length && cands[ci][0] <= w.s) {
+        const c = cands[ci++];
+        html += `<span class="sil ${on.has(c[0].toFixed(2)) ? "on" : ""}" data-sil="${c[0]},${c[1]}" title="Silencio: clic para cortarlo o mantenerlo">⏸ ${(c[1]-c[0]).toFixed(1)} s</span>`;
+      }
+      const filler = MULETILLAS.has(w.w.toLowerCase().replace(/[^\wáéíóúüñ]/g, ""));
+      html += `<span class="w${del.has(w.i) ? " del" : ""}${filler ? " filler" : ""}" data-i="${w.i}">${esc(w.w)}</span> `;
+    }
+    while (ci < cands.length) { const c = cands[ci++]; html += `<span class="sil ${on.has(c[0].toFixed(2)) ? "on" : ""}" data-sil="${c[0]},${c[1]}">⏸ ${(c[1]-c[0]).toFixed(1)} s</span>`; }
+    tr.innerHTML = html;
+  } catch (e) { toast("Error al mostrar la transcripción: " + e.message); }
+}
+
+function keepRanges() {
+  try {
+    const { p } = st.ed;
+    const keep = []; let t = 0;
+    for (const [a, b] of p.cuts || []) { if (a > t) keep.push([t, a]); t = Math.max(t, b); }
+    if (p.duration > t) keep.push([t, p.duration]);
+    return keep;
+  } catch (e) { return [[0, st.ed.p.duration]]; }
+}
+
+function editedTime(t) {
+  try {
+    let acc = 0;
+    for (const [a, b] of keepRanges()) { if (t < a) return acc; if (t <= b) return acc + t - a; acc += b - a; }
+    return acc;
+  } catch (e) { return t; }
+}
+
+function updateStats() {
+  try {
+    const { p } = st.ed;
+    const total = keepRanges().reduce((s, [a, b]) => s + b - a, 0);
+    $("#stats").textContent = `Final: ${fmt(total)} de ${fmt(p.duration)} · ${(p.cuts || []).length} cortes`;
+  } catch (e) { console.error(e); }
+}
+
+function placeBubble() {
+  try {
+    const { p } = st.ed;
+    const vc = $("#vc"); if (!vc) return;
+    vc.style.cssText = "";
+    if (p.layout !== "bubble") return;
+    const size = p.bubble.size * 100, mH = 4;
+    vc.style.height = size + "%";
+    vc.style.aspectRatio = "1 / 1";
+    vc.style.width = "auto";
+    const c = p.bubble.corner;
+    vc.style[c[0] === "t" ? "top" : "bottom"] = mH + "%";
+    vc.style[c[1] === "l" ? "left" : "right"] = (mH * 9 / 16) + "%";
+  } catch (e) { console.error(e); }
+}
+
+function pushUndo() {
+  try {
+    const { p } = st.ed;
+    st.ed.undo.push({ deleted: [...p.deleted], silences: p.silences.map(s => [...s]) });
+    if (st.ed.undo.length > 100) st.ed.undo.shift();
+  } catch (e) { console.error(e); }
+}
+
+function save(fields, rerender = true) {
+  try {
+    Object.assign(st.ed.p, fields);
+    if (rerender) renderTranscript();
+    st.ed.pending = { ...(st.ed.pending || {}), ...fields };  // acumula: un cambio rápido no pisa al anterior
+    clearTimeout(st.ed.saveTimer);
+    st.ed.saveTimer = setTimeout(async () => {
+      const body = st.ed.pending;
+      st.ed.pending = null;
+      try {
+        const p = await api(`/api/projects/${st.ed.p.id}/edit`, { method: "PUT", body });
+        st.ed.p.cuts = p.cuts; st.ed.p.updated = p.updated;
+        updateStats();
+      } catch (e) { toast("No se pudo guardar: " + e.message); }
+    }, 250);
+  } catch (e) { toast(e.message); }
+}
+
+function selectedWordIds() {
+  try {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return [];
+    const ids = [];
+    document.querySelectorAll("#tr .w").forEach(el => { if (sel.containsNode(el, true)) ids.push(+el.dataset.i); });
+    return ids;
+  } catch (e) { return []; }
+}
+
+function toggleWords(ids) {
+  try {
+    if (!ids.length) { toast("Selecciona primero las palabras en la transcripción", "ok"); return; }
+    pushUndo();
+    const del = new Set(st.ed.p.deleted);
+    const allDel = ids.every(i => del.has(i));
+    ids.forEach(i => allDel ? del.delete(i) : del.add(i));
+    save({ deleted: [...del].sort((a, b) => a - b) });
+    window.getSelection().removeAllRanges();
+  } catch (e) { toast(e.message); }
+}
+
+function wireEditor() {
+  try {
+    const { p } = st.ed;
+    const va = $("#va"), vids = [$("#vs"), $("#vc")].filter(Boolean);
+    $("#etitle").addEventListener("change", e => { try { save({ title: e.target.value }, false); } catch (err) { toast(err.message); } });
+    $("#play").addEventListener("click", () => {
+      try {
+        if (va.paused) { vids.forEach(v => { v.currentTime = va.currentTime; v.play().catch(() => {}); }); va.play().catch(err => toast(err.message)); }
+        else { va.pause(); vids.forEach(v => v.pause()); }
+      } catch (e) { toast(e.message); }
+    });
+    va.addEventListener("play", () => { $("#play").textContent = "❚❚ Pausa"; });
+    va.addEventListener("pause", () => { $("#play").textContent = "▶ Reproducir"; vids.forEach(v => v.pause()); });
+    va.addEventListener("ended", () => { $("#play").textContent = "▶ Reproducir"; });
+
+    let lastWord = null;
+    const loop = () => {
+      try {
+        const t = va.currentTime;
+        if (!va.paused) {
+          const cut = (st.ed.p.cuts || []).find(([a, b]) => t >= a && t < b - 0.02);
+          if (cut) { va.currentTime = cut[1]; vids.forEach(v => { v.currentTime = cut[1]; }); }
+          vids.forEach(v => { if (Math.abs(v.currentTime - va.currentTime) > 0.25) v.currentTime = va.currentTime; });
+        }
+        $("#tm").textContent = `${fmt(editedTime(t))} / ${fmt(keepRanges().reduce((s, [a, b]) => s + b - a, 0))}`;
+        const w = st.ed.words.find(x => t >= x.s && t <= x.e);
+        if (w && w.i !== lastWord) {
+          const prev = $("#tr .w.now"); if (prev) prev.classList.remove("now");
+          const el = $(`#tr .w[data-i="${w.i}"]`);
+          if (el) { el.classList.add("now"); if (!va.paused) el.scrollIntoView({ block: "nearest" }); }
+          lastWord = w.i;
+        }
+      } catch (e) { console.error(e); }
+      st.ed.raf = requestAnimationFrame(loop);
+    };
+    st.ed.raf = requestAnimationFrame(loop);
+
+    $("#tr").addEventListener("click", e => {
+      try {
+        const sil = e.target.closest(".sil");
+        if (sil) {
+          pushUndo();
+          const [a, b] = sil.dataset.sil.split(",").map(Number);
+          const k = st.ed.p.silences.findIndex(s => Math.abs(s[0] - a) < 0.01);
+          const silences = k >= 0 ? st.ed.p.silences.filter((_, j) => j !== k) : [...st.ed.p.silences, [a, b]];
+          save({ silences });
+          return;
+        }
+        const w = e.target.closest(".w");
+        if (w && window.getSelection().isCollapsed) {
+          const word = st.ed.words[+w.dataset.i];
+          va.currentTime = word.s; vids.forEach(v => { v.currentTime = word.s; });
+        }
+      } catch (err) { toast(err.message); }
+    });
+    $("#tr").addEventListener("dblclick", e => {
+      try { const w = e.target.closest(".w"); if (w) { window.getSelection().removeAllRanges(); toggleWords([+w.dataset.i]); } } catch (err) { toast(err.message); }
+    });
+    document.onkeydown = e => {
+      try {
+        if (!st.ed || location.hash.indexOf("#/p/") !== 0 || e.target.tagName === "INPUT") return;
+        if (e.key === "Delete" || e.key === "Backspace") { const ids = selectedWordIds(); if (ids.length) { e.preventDefault(); toggleWords(ids); } }
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+        else if (e.key === " " && e.target === document.body) { e.preventDefault(); $("#play").click(); }
+      } catch (err) { toast(err.message); }
+    };
+    $("#strike").addEventListener("click", () => { try { toggleWords(selectedWordIds()); } catch (e) { toast(e.message); } });
+    $("#undo").addEventListener("click", undo);
+    $("#reset").addEventListener("click", () => {
+      try { if (!confirm("¿Quitar todos los cortes y volver al vídeo original?")) return; pushUndo(); save({ deleted: [], silences: [] }); } catch (e) { toast(e.message); }
+    });
+    $("#clean").addEventListener("click", async () => {
+      const b = $("#clean");
+      try {
+        b.disabled = true; pushUndo();
+        const np = await api(`/api/projects/${p.id}/clean`, { method: "POST" });
+        const antes = st.ed.undo[st.ed.undo.length - 1];
+        Object.assign(st.ed.p, np);
+        renderTranscript(); updateStats();
+        toast(`Limpieza hecha: ${np.deleted.length - antes.deleted.length} muletillas y ${np.silences.length} silencios cortados`, "ok");
+      } catch (e) { toast(e.message); } finally { b.disabled = false; }
+    });
+    document.querySelectorAll("[data-layout]").forEach(b => b.addEventListener("click", () => {
+      try {
+        save({ layout: b.dataset.layout }, false);
+        $("#stage").className = "stage l-" + b.dataset.layout;
+        document.querySelectorAll("[data-layout]").forEach(x => x.classList.toggle("on", x === b));
+        $("#bubbleRow").style.display = b.dataset.layout === "bubble" ? "" : "none";
+        placeBubble();
+      } catch (e) { toast(e.message); }
+    }));
+    $("#corner").addEventListener("change", e => { try { save({ bubble: { ...st.ed.p.bubble, corner: e.target.value } }, false); placeBubble(); } catch (err) { toast(err.message); } });
+    $("#bsize").addEventListener("input", e => { try { save({ bubble: { ...st.ed.p.bubble, size: +e.target.value } }, false); placeBubble(); } catch (err) { toast(err.message); } });
+    $("#export").addEventListener("click", startExport);
+    renderOverlays();
+    api("/api/brand").then(b => { try { $("#brandUrl").value = b.url || ""; } catch (_) {} }).catch(() => {});
+    $("#brandUrl").addEventListener("change", async e => {
+      try { await api("/api/brand", { method: "PUT", body: { url: e.target.value } }); toast("Web del cierre guardada", "ok"); } catch (err) { toast(err.message); }
+    });
+    $("#introTitle").addEventListener("change", e => {
+      try { const v = e.target.value.trim(); save({ intro: v ? { title: v, subtitle: st.ed.p.intro ? st.ed.p.intro.subtitle : "" } : null }, false); } catch (err) { toast(err.message); }
+    });
+    $("#outroOn").addEventListener("change", e => { try { save({ outro: e.target.checked ? { seconds: 4 } : null }, false); } catch (err) { toast(err.message); } });
+    $("#ovAdd").addEventListener("click", async () => {
+      const b = $("#ovAdd");
+      try {
+        const tipo = $("#ovType").value, txt = $("#ovText").value.trim(), sub = $("#ovSub").value.trim();
+        if (!txt) { toast("Escribe el texto del rótulo"); $("#ovText").focus(); return; }
+        b.disabled = true;
+        const props = tipo === "lower_third" ? { title: txt, subtitle: sub } : { text: txt, eyebrow: sub };
+        const np = await api(`/api/projects/${st.ed.p.id}/overlays`, { method: "POST", body: { type: tipo, start: va.currentTime, seconds: 4, props } });
+        st.ed.p.overlays = np.overlays; st.ed.p.updated = np.updated;
+        $("#ovText").value = ""; $("#ovSub").value = "";
+        renderOverlays();
+      } catch (err) { toast(err.message); } finally { b.disabled = false; }
+    });
+    $("#shMarkA").addEventListener("click", () => { try { $("#shStart").value = va.currentTime.toFixed(1); } catch (e) { toast(e.message); } });
+    $("#shMarkB").addEventListener("click", () => { try { $("#shEnd").value = va.currentTime.toFixed(1); } catch (e) { toast(e.message); } });
+    $("#shExport").addEventListener("click", async () => {
+      try {
+        const a = +$("#shStart").value, b = +$("#shEnd").value;
+        if (!(b - a >= 3)) { toast("El Short tiene que durar al menos 3 segundos"); return; }
+        $("#shExport").disabled = true;
+        await api(`/api/projects/${st.ed.p.id}/short`, { method: "POST", body: { start: a, end: b, resolution: $("#res").value } });
+        st.ed.p.export = { status: "running", progress: 0, kind: "short" };
+        renderExport(); pollExport();
+      } catch (e) { toast(e.message); $("#shExport").disabled = false; }
+    });
+    const capSave = () => { try { save({ captions: { enabled: $("#capOn").checked, style: $("#capStyle").value } }, false); } catch (e) { toast(e.message); } };
+    $("#capOn").addEventListener("change", capSave);
+    $("#capStyle").addEventListener("change", capSave);
+    $("#zoomOn").addEventListener("change", async e => {
+      try {
+        const np = await api(`/api/projects/${st.ed.p.id}/auto_zoom`, { method: "POST", body: { enabled: e.target.checked } });
+        st.ed.p.zooms = np.zooms; st.ed.p.updated = np.updated;
+        $("#zoomN").textContent = np.zooms.length ? `(${np.zooms.length})` : "";
+        if (e.target.checked && !np.zooms.length) { e.target.checked = false; toast("No hay clics registrados en la pantalla grabada (hay que grabar la pantalla entera, no una ventana).", "ok"); }
+      } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
+    });
+  } catch (e) { toast("Error al preparar el editor: " + e.message); }
+}
+
+function renderOverlays() {
+  try {
+    const ovs = st.ed.p.overlays || [];
+    $("#ovList").innerHTML = ovs.length ? ovs.map(o => `<span class="pill" style="display:inline-flex;gap:6px;align-items:center">
+        ${o.type === "lower_third" ? "Rótulo" : "Destacado"} ${fmt(o.start)} · ${esc(o.props.title || o.props.text)}
+        <button data-ov="${o.id}" style="padding:0 6px;border:none;background:none;color:inherit" title="Quitar">×</button></span>`).join("")
+      : `<span class="muted" style="font-size:13px">Sin rótulos. Pon el vídeo en el punto que quieras y pulsa «Añadir aquí».</span>`;
+    $("#ovList").querySelectorAll("[data-ov]").forEach(b => b.addEventListener("click", async () => {
+      try {
+        const np = await api(`/api/projects/${st.ed.p.id}/overlays/${b.dataset.ov}`, { method: "DELETE" });
+        st.ed.p.overlays = np.overlays; st.ed.p.updated = np.updated; renderOverlays();
+      } catch (e) { toast(e.message); }
+    }));
+  } catch (e) { console.error(e); }
+}
+
+function undo() {
+  try {
+    const u = st.ed.undo.pop();
+    if (!u) { toast("No hay nada que deshacer", "ok"); return; }
+    save({ deleted: u.deleted, silences: u.silences });
+  } catch (e) { toast(e.message); }
+}
+
+async function startExport() {
+  try {
+    $("#export").disabled = true;
+    await api(`/api/projects/${st.ed.p.id}/export`, { method: "POST", body: { resolution: $("#res").value } });
+    st.ed.p.export = { status: "running", progress: 0 };
+    renderExport();
+    pollExport();
+  } catch (e) { toast(e.message); $("#export").disabled = false; }
+}
+
+async function pollExport() {
+  try {
+    const p = await api("/api/projects/" + st.ed.p.id);
+    if (!st.ed || st.ed.p.id !== p.id) return;
+    st.ed.p.export = p.export;
+    renderExport();
+    if (p.export && p.export.status === "running") st.pollTimer = setTimeout(pollExport, 1000);
+  } catch (e) { toast(e.message); }
+}
+
+function renderExport() {
+  try {
+    const x = st.ed.p.export, el = $("#exp"), btn = $("#export");
+    if (!x) { el.innerHTML = ""; return; }
+    btn.disabled = x.status === "running";
+    const sh = $("#shExport"); if (sh) sh.disabled = x.status === "running";
+    const que = x.kind === "short" ? "Short 9:16" : "vídeo";
+    if (x.status === "running") el.innerHTML = `<p class="muted" style="margin:0 0 6px">${esc(x.message || "Exportando…")} ${que} ${x.res === "4k" ? "4K" : "1080p"} · ${x.progress || 0}%</p><div class="progress"><div style="width:${x.progress || 0}%"></div></div>`;
+    else if (x.status === "done") el.innerHTML = `<div class="row"><span class="pill ready">${x.kind === "short" ? "Short" : "Vídeo"} exportado (${fmt(x.duration)})</span>
+        <a class="btn primary" href="/media/${st.ed.p.id}/${encodeURIComponent(x.file)}" download>⬇ MP4</a>
+        <a class="btn" href="/media/${st.ed.p.id}/${encodeURIComponent(x.srt)}" download>⬇ SRT</a></div>`;
+    else if (x.status === "error") el.innerHTML = `<p class="pill error" style="white-space:pre-wrap">Error al exportar: ${esc(x.error)}</p>`;
+  } catch (e) { console.error(e); }
+}
+
+// Si Claude Code ha editado el proyecto por MCP, recargarlo al volver a esta pestaña.
+window.addEventListener("focus", async () => {
+  try {
+    if (!st.ed || !location.hash.startsWith("#/p/") || $("#va") && !$("#va").paused) return;
+    const p = await api("/api/projects/" + st.ed.p.id);
+    if (p.updated && p.updated !== st.ed.p.updated && p.status === "ready") {
+      const tr = await api(`/api/projects/${p.id}/transcript`);
+      if (st.ed.raf) cancelAnimationFrame(st.ed.raf);
+      st.ed = { ...st.ed, p, words: tr.words };
+      renderEditor();
+      toast("Proyecto actualizado con los cambios hechos desde Claude", "ok");
+    }
+  } catch (e) { console.error(e); }
+});
+
+window.addEventListener("error", e => toast("Error inesperado: " + e.message));
+window.addEventListener("unhandledrejection", e => toast("Error inesperado: " + (e.reason && e.reason.message || e.reason)));
+route();
+</script>
+</body>
+</html>
