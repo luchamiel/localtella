@@ -9,7 +9,7 @@ if not exist ".venv\Scripts\python.exe" (
   uv venv --python 3.12 .venv || (pause & exit /b 1)
 )
 uv pip install -q --python .venv\Scripts\python.exe -r requirements.txt || (pause & exit /b 1)
-if not exist "remotion\node_modules" (
+if not exist "remotion\node_modules\simple-icons" (
   echo Instalando Remotion para los rotulos...
   pushd remotion
   call npm install --silent
