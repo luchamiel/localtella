@@ -624,8 +624,11 @@ DF_URL = "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/dee
 # Imagen de cámara: quita grano, un poco más de contraste y color, y nitidez.
 MEJORA_CAMARA = "hqdn3d=1.5:1.5:6:6,eq=contrast=1.06:saturation=1.12:gamma=1.02,unsharp=5:5:0.7:5:5:0"
 # Voz tras quitar el ruido: fuera graves de fondo, menos «caja», más presencia y compresión suave.
-MEJORA_VOZ = ("highpass=f=80,equalizer=f=300:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.5:g=3,"
+MEJORA_VOZ = ("highpass=f=80,equalizer=f=300:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.5:g=1.5,"
               "acompressor=threshold=-20dB:ratio=3:attack=5:release=120:makeup=2")
+# Cuánto ruido quita la IA (dB). Más alto = más limpio pero voz más metálica.
+DF_LIMITE = 20
+AUDIO_MEJOR = f"audio_mejor_a{DF_LIMITE}.m4a"  # el nombre cambia con el nivel: así no se reutiliza una caché vieja
 
 
 def _deep_filter() -> Path:
@@ -640,17 +643,16 @@ def _deep_filter() -> Path:
 
 
 def audio_mejorado(pid: str) -> Path:
-    """Voz limpia con DeepFilterNet (IA local) + ecualización. Se guarda en caché como audio_mejor.m4a."""
+    """Voz limpia con DeepFilterNet (IA local) + ecualización. Se guarda en caché como AUDIO_MEJOR."""
     d = _pdir(pid)
-    salida = d / "audio_mejor.m4a"
+    salida = d / AUDIO_MEJOR
     if salida.exists() and salida.stat().st_mtime >= (d / "audio.m4a").stat().st_mtime:
         return salida
     tmp = d / "df_tmp"
     tmp.mkdir(exist_ok=True)
     try:
         _run(["-i", str(d / "audio.m4a"), "-ac", "1", "-ar", "48000", str(tmp / "voz.wav")])
-        # -a 40: quita hasta 40 dB de ruido sin dejar la voz «enlatada».
-        r = subprocess.run([str(_deep_filter()), "-D", "-a", "40", "-o", str(tmp / "out"), str(tmp / "voz.wav")],
+        r = subprocess.run([str(_deep_filter()), "-D", "-a", str(DF_LIMITE), "-o", str(tmp / "out"), str(tmp / "voz.wav")],
                            capture_output=True, text=True)
         if r.returncode != 0 or not (tmp / "out" / "voz.wav").exists():
             raise RuntimeError("No se pudo limpiar la voz: " + (r.stderr.strip()[-500:] or "DeepFilterNet falló"))
@@ -783,7 +785,7 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
         i_s = entrada("-i", str(d / "screen.mp4"))
     if layout in ("camera", "bubble", "split", "stack"):
         i_c = entrada("-i", str(d / "camera.mp4"))
-    i_a = entrada("-i", str(d / ("audio_mejor.m4a" if mejora and (d / "audio_mejor.m4a").exists() else "audio.m4a")))
+    i_a = entrada("-i", str(d / (AUDIO_MEJOR if mejora and (d / AUDIO_MEJOR).exists() else "audio.m4a")))
     scr = (f"[{i_s}:v]{sel_v}" + (f",{zoom_filter(zooms, d / 'screen.mp4')}" if zooms else "")) if layout != "camera" else ""
     ajusta = lambda w, h: f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={fondo},setsar=1"
     cubre = lambda w, h: f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
