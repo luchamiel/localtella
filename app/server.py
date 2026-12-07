@@ -212,6 +212,8 @@ def edit(pid: str, body: dict = Body(...)):
     if "captions" in body:
         c = body["captions"] or {}
         campos["captions"] = {"enabled": bool(c.get("enabled")), "style": "bold" if c.get("style") == "bold" else "clean"}
+    if "enhance" in body:
+        campos["enhance"] = bool(body["enhance"])
     core.update(pid, **campos)
     return project(pid)
 

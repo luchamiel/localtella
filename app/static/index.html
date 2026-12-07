@@ -583,6 +583,7 @@ function renderEditor() {
               <button id="reset" class="danger">Quitar todos los cortes</button>
             </div>
             <div class="row"><span class="lbl">Extras <span style="text-transform:none;letter-spacing:0">(se ven en el vídeo exportado)</span></span>
+              <label style="display:flex;gap:6px;align-items:center" title="Quita ruido y eco de la voz con IA (en este ordenador) y da color y nitidez a la cámara"><input type="checkbox" id="enhOn" ${p.enhance === false ? "" : "checked"}> Mejorar audio e imagen</label>
               <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="capOn" ${p.captions && p.captions.enabled ? "checked" : ""}> Subtítulos en el vídeo</label>
               <select id="capStyle"><option value="clean" ${p.captions && p.captions.style === "bold" ? "" : "selected"}>Clásicos</option><option value="bold" ${p.captions && p.captions.style === "bold" ? "selected" : ""}>Grandes (redes)</option></select>
               <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="zoomOn" ${(p.zooms || []).length ? "checked" : ""} ${p.has_screen ? "" : "disabled"}> Zoom en los clics <span class="muted" id="zoomN">${(p.zooms || []).length ? "(" + p.zooms.length + ")" : ""}</span></label>
@@ -889,6 +890,7 @@ function wireEditor() {
       } catch (e) { toast(e.message); $("#shExport").disabled = false; }
     });
     const capSave = () => { try { save({ captions: { enabled: $("#capOn").checked, style: $("#capStyle").value } }, false); } catch (e) { toast(e.message); } };
+    $("#enhOn").addEventListener("change", e => { try { save({ enhance: e.target.checked }, false); } catch (err) { toast(err.message); } });
     $("#capOn").addEventListener("change", capSave);
     $("#capStyle").addEventListener("change", capSave);
     $("#zoomOn").addEventListener("change", async e => {

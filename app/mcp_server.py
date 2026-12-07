@@ -165,6 +165,14 @@ def add_captions(project_id: str, enabled: bool = True, style: str = "clean") ->
 
 
 @mcp.tool
+def enhance(project_id: str, enabled: bool = True) -> dict:
+    """Mejora al exportar (activada por defecto): quita ruido y eco de la voz con IA local (DeepFilterNet), ecualiza
+    la voz y da color y nitidez a la cámara. enabled=False exporta el audio y la imagen originales."""
+    _listo(project_id)
+    return _resumen(core.update(project_id, enhance=bool(enabled)))
+
+
+@mcp.tool
 def auto_zoom(project_id: str, enabled: bool = True, scale: float = 1.8, hold: float = 1.8) -> dict:
     """Zooms automáticos sobre la pantalla en cada clic registrado durante la grabación. scale = aumento (1.3-2.5),
     hold = segundos que se mantiene tras el clic. enabled=False los quita."""

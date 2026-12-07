@@ -618,6 +618,48 @@ def ass(p: dict, words: list, keep: list, W: int, H: int, estilo: str = "clean")
     return cab + "\n".join(lineas) + "\n"
 
 
+# ---------- mejora de audio e imagen ----------
+
+DF_URL = "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"
+# Imagen de cámara: quita grano, un poco más de contraste y color, y nitidez.
+MEJORA_CAMARA = "hqdn3d=1.5:1.5:6:6,eq=contrast=1.06:saturation=1.12:gamma=1.02,unsharp=5:5:0.7:5:5:0"
+# Voz tras quitar el ruido: fuera graves de fondo, menos «caja», más presencia y compresión suave.
+MEJORA_VOZ = ("highpass=f=80,equalizer=f=300:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.5:g=3,"
+              "acompressor=threshold=-20dB:ratio=3:attack=5:release=120:makeup=2")
+
+
+def _deep_filter() -> Path:
+    exe = ROOT / "tools" / "deep-filter.exe"
+    if not exe.exists():
+        import urllib.request
+        exe.parent.mkdir(exist_ok=True)
+        tmp = exe.with_suffix(".part")
+        urllib.request.urlretrieve(DF_URL, tmp)
+        tmp.replace(exe)
+    return exe
+
+
+def audio_mejorado(pid: str) -> Path:
+    """Voz limpia con DeepFilterNet (IA local) + ecualización. Se guarda en caché como audio_mejor.m4a."""
+    d = _pdir(pid)
+    salida = d / "audio_mejor.m4a"
+    if salida.exists() and salida.stat().st_mtime >= (d / "audio.m4a").stat().st_mtime:
+        return salida
+    tmp = d / "df_tmp"
+    tmp.mkdir(exist_ok=True)
+    try:
+        _run(["-i", str(d / "audio.m4a"), "-ac", "1", "-ar", "48000", str(tmp / "voz.wav")])
+        # -a 40: quita hasta 40 dB de ruido sin dejar la voz «enlatada».
+        r = subprocess.run([str(_deep_filter()), "-D", "-a", "40", "-o", str(tmp / "out"), str(tmp / "voz.wav")],
+                           capture_output=True, text=True)
+        if r.returncode != 0 or not (tmp / "out" / "voz.wav").exists():
+            raise RuntimeError("No se pudo limpiar la voz: " + (r.stderr.strip()[-500:] or "DeepFilterNet falló"))
+        _run(["-i", str(tmp / "out" / "voz.wav"), "-af", MEJORA_VOZ, "-c:a", "aac", "-b:a", "192k", str(salida)])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return salida
+
+
 # ---------- exportación ----------
 
 def _mascara_circulo(path: Path, D: int, borde: int):
@@ -725,6 +767,8 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
         layout = "stack"
     expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in keep)
     sel_v = f"select='{expr}',setpts=N/{FPS}/TB"
+    mejora = p.get("enhance", True)
+    sel_c = sel_v + (f",{MEJORA_CAMARA}" if mejora else "")  # la cámara, además, con color y nitidez
     fondo = "0x0f1115"
     entradas, f = [], []
     n = 0
@@ -739,7 +783,7 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
         i_s = entrada("-i", str(d / "screen.mp4"))
     if layout in ("camera", "bubble", "split", "stack"):
         i_c = entrada("-i", str(d / "camera.mp4"))
-    i_a = entrada("-i", str(d / "audio.m4a"))
+    i_a = entrada("-i", str(d / ("audio_mejor.m4a" if mejora and (d / "audio_mejor.m4a").exists() else "audio.m4a")))
     scr = (f"[{i_s}:v]{sel_v}" + (f",{zoom_filter(zooms, d / 'screen.mp4')}" if zooms else "")) if layout != "camera" else ""
     ajusta = lambda w, h: f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={fondo},setsar=1"
     cubre = lambda w, h: f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
@@ -751,19 +795,19 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
         f.append(f"{scr},{ajusta(W, H)}[v]")
     elif layout == "camera" and not vertical and (lambda wh: wh[1] > wh[0])(tamano(d / "camera.mp4")):
         # Vídeo de móvil en vertical dentro de un 16:9: entero, sobre un fondo desenfocado de sí mismo.
-        f.append(f"[{i_c}:v]{sel_v},split[ca][cb];[ca]{cubre(W, H)},boxblur=30:3[cbg];"
+        f.append(f"[{i_c}:v]{sel_c},split[ca][cb];[ca]{cubre(W, H)},boxblur=30:3[cbg];"
                  f"[cb]scale={W}:{H}:force_original_aspect_ratio=decrease[cfg];[cbg][cfg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]")
     elif layout == "camera":
-        f.append(f"[{i_c}:v]{sel_v},{cubre(W, H)}[v]")
+        f.append(f"[{i_c}:v]{sel_c},{cubre(W, H)}[v]")
     elif layout == "stack":  # vertical: cámara arriba, pantalla abajo
         hc = int(H * 0.42) // 2 * 2
-        f.append(f"[{i_c}:v]{sel_v},{cubre(W, hc)}[c]")
+        f.append(f"[{i_c}:v]{sel_c},{cubre(W, hc)}[c]")
         f.append(f"{scr},{ajusta(W, H - hc)}[s]")
         f.append("[c][s]vstack=inputs=2[v]")
     elif layout == "split":
         cw = int(W * 0.32) // 2 * 2
         f.append(f"{scr},{ajusta(W - cw, H)}[s]")
-        f.append(f"[{i_c}:v]{sel_v},{cubre(cw, H)}[c]")
+        f.append(f"[{i_c}:v]{sel_c},{cubre(cw, H)}[c]")
         f.append("[s][c]hstack=inputs=2[v]")
     else:  # bubble
         size = float(p.get("bubble", {}).get("size", 0.28))
@@ -777,7 +821,7 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
         x = margen if esquina in ("bl", "tl") else W - D - margen
         y = margen if esquina in ("tl", "tr") else H - D - margen
         f.append(f"{scr},{ajusta(W, H)}[s]")
-        f.append(f"[{i_c}:v]{sel_v},crop='min(iw,ih)':'min(iw,ih)',scale={D}:{D},format=rgba[c]")
+        f.append(f"[{i_c}:v]{sel_c},crop='min(iw,ih)':'min(iw,ih)',scale={D}:{D},format=rgba[c]")
         f.append(f"[{i_m}:v]format=gray,scale={D}:{D}[m]")
         f.append("[c][m]alphamerge[b]")
         f.append(f"[s][{i_r}:v]overlay={x - borde}:{y - borde}:shortest=1[s2]")
@@ -844,6 +888,9 @@ def export(pid: str, res: str = "1080", short: dict | None = None):
             raise RuntimeError("No queda nada que exportar en ese tramo")
         salida = d / f"{nombre}.mp4"
         estado(message="Preparando…")
+        if p.get("enhance", True):
+            estado(message="Limpiando la voz con IA…")
+            audio_mejorado(pid)
         g = prepare_graphics(p, keep, W, H, con_intro=not short, con_outro=bool(short.get("outro")) if short else True,
                              aviso=lambda m: estado(message=m))
         zooms = map_zooms(p.get("zooms", []), keep)
