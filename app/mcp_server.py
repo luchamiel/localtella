@@ -173,6 +173,31 @@ def enhance(project_id: str, enabled: bool = True) -> dict:
 
 
 @mcp.tool
+def effects(project_id: str, auto: bool = False, punch: bool | None = None, sfx: bool | None = None,
+            music: str | None = None, music_vol: float | None = None) -> dict:
+    """Efectos estilo redes. auto=True pone iconos en las palabras clave (web, automatización, Excel, Gmail…), zoom de
+    cara a saltos, sonidos y la primera pista de la carpeta «musica». Después se puede ajustar: punch (zoom de cara),
+    sfx (pop/whoosh), music (nombre del archivo en «musica», "" = sin música), music_vol (0-1). Los iconos se quitan con
+    remove_overlay. Devuelve también las pistas disponibles."""
+    _listo(project_id)
+    if auto:
+        core.auto_efectos(project_id)
+    ef = {**core.EFECTOS_DEF, **(core.load(project_id).get("effects") or {})}
+    if punch is not None:
+        ef["punch"] = bool(punch)
+    if sfx is not None:
+        ef["sfx"] = bool(sfx)
+    if music is not None:
+        if music and music not in core.pistas_musica():
+            raise ValueError(f"No existe la pista «{music}». Disponibles: {core.pistas_musica()}")
+        ef["music"] = music
+    if music_vol is not None:
+        ef["music_vol"] = min(1.0, max(0.0, float(music_vol)))
+    r = _resumen(core.update(project_id, effects=ef))
+    return {**r, "effects": ef, "music_available": core.pistas_musica()}
+
+
+@mcp.tool
 def auto_zoom(project_id: str, enabled: bool = True, scale: float = 1.8, hold: float = 1.8) -> dict:
     """Zooms automáticos sobre la pantalla en cada clic registrado durante la grabación. scale = aumento (1.3-2.5),
     hold = segundos que se mantiene tras el clic. enabled=False los quita."""

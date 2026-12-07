@@ -1,5 +1,6 @@
 import React from "react";
 import { CalculateMetadataFunction, Composition } from "remotion";
+import { IconPop, IconPopProps } from "./Efectos";
 import { Base, Callout, CalloutProps, Intro, IntroProps, LowerThird, LowerThirdProps, Outro, OutroProps } from "./Templates";
 
 const FPS = 30;
@@ -24,5 +25,8 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="Outro" component={Outro} fps={FPS} width={1920} height={1080} durationInFrames={120}
       calculateMetadata={meta<OutroProps>()}
       defaultProps={{ w: 1920, h: 1080, seconds: 4, brand: "Michel AI Solutions", cta: "¿Hablamos de tu proyecto?", url: "michelaisolutions.com" }} />
+    <Composition id="IconPop" component={IconPop} fps={FPS} width={1080} height={1920} durationInFrames={54}
+      calculateMetadata={meta<IconPopProps>()}
+      defaultProps={{ w: 1080, h: 1920, seconds: 1.8, icon: "si:gmail", label: "Gmail", position: "top" as const }} />
   </>
 );

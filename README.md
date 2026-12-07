@@ -31,7 +31,12 @@ Usa la GPU NVIDIA si la hay (Whisper large-v3-turbo int8, ~2,5 GB de VRAM); si n
   quita muletillas (eh, em, o sea…) y silencios largos detectados con auto-editor, sin cortar nunca voz.
 - **Diseños**: solo pantalla, solo cámara, pantalla con burbuja de cámara (esquina y tamaño) o pantalla
   dividida.
-- **Extras**: subtítulos quemados (clásicos o grandes) y zoom automático en cada clic.
+- **Extras**: mejora de audio e imagen (voz limpia con IA local DeepFilterNet), subtítulos quemados (clásicos o
+  grandes, con la palabra que se dice iluminada) y zoom automático en cada clic.
+- **Efectos estilo redes** (botón «Generar efectos» o herramienta MCP `effects`): iconos que saltan cuando dices
+  palabras clave (web, automatización, Excel, Gmail…), zoom de cara a saltos en cada frase, sonidos pop/whoosh y
+  música de fondo que baja sola cuando hablas. La música va en la carpeta `musica/` (p. ej. de pixabay.com/music).
+  Todo se revisa en la lista de rótulos antes de exportar; los iconos se editan en `ICONOS` de `app/core.py`.
 - **Rótulos de marca** (Remotion, plantillas Michel AI Solutions en `remotion/src/Templates.tsx`): intro,
   rótulo (lower third), destacado y cierre con tu web. Se renderizan en local y se guardan en caché.
 - **Exportar**: MP4 1080p o 4K y subtítulos SRT ajustados a los cortes, o un **Short vertical 9:16** de un tramo

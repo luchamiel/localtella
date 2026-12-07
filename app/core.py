@@ -612,9 +612,16 @@ def ass(p: dict, words: list, keep: list, W: int, H: int, estilo: str = "clean")
 
     lineas = []
     for b in _bloques(p, words, keep, 22 if grande else 42):
-        texto = " ".join(x["w"] for x in b)
-        texto = texto.upper() if grande else texto
-        lineas.append(f"Dialogue: 0,{ts(b[0]['s'])},{ts(b[-1]['e'] + 0.1)},Sub,,0,0,0,,{texto}")
+        if not grande:
+            lineas.append(f"Dialogue: 0,{ts(b[0]['s'])},{ts(b[-1]['e'] + 0.1)},Sub,,0,0,0,,{' '.join(x['w'] for x in b)}")
+            continue
+        # Estilo redes: la palabra que se está diciendo se ilumina en amarillo.
+        for j, x in enumerate(b):
+            ini = b[0]["s"] if j == 0 else x["s"]
+            fin = b[j + 1]["s"] if j + 1 < len(b) else b[-1]["e"] + 0.1
+            texto = " ".join(("{\\c&H004AD5FF&}" + y["w"].upper() + "{\\c&H00FFFFFF&}") if k == j else y["w"].upper()
+                             for k, y in enumerate(b))
+            lineas.append(f"Dialogue: 0,{ts(ini)},{ts(max(fin, ini + 0.02))},Sub,,0,0,0,,{texto}")
     return cab + "\n".join(lineas) + "\n"
 
 
@@ -690,24 +697,35 @@ def brand() -> dict:
         return dict(BRAND_DEF)
 
 
-def render_remotion(comp: str, props: dict, transparente: bool) -> Path:
-    """Renderiza una plantilla de remotion/src (en local) y la guarda en caché por contenido."""
-    RENDERS.mkdir(parents=True, exist_ok=True)
+def _ruta_render(comp: str, props: dict, transparente: bool) -> Path:
     clave = hashlib.sha1(json.dumps([comp, props, transparente], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-    out = RENDERS / f"{comp}-{clave}.{'mov' if transparente else 'mp4'}"
-    if out.exists() and out.stat().st_size > 0:
-        return out
-    pf = RENDERS / f"{clave}.json"
-    pf.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
-    args = [shutil.which("npx") or "npx", "remotion", "render", "src/index.ts", comp, str(out), f"--props={pf}", "--log=error"]
-    args += (["--codec=prores", "--prores-profile=4444", "--pixel-format=yuva444p10le", "--image-format=png"]
-             if transparente else ["--codec=h264", "--crf=16"])
-    r = subprocess.run(args, cwd=REMOTION, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    pf.unlink(missing_ok=True)
-    if r.returncode != 0 or not out.exists():
-        out.unlink(missing_ok=True)
-        raise RuntimeError("Remotion falló: " + ((r.stderr or "") + (r.stdout or "")).strip()[-800:])
-    return out
+    return RENDERS / f"{comp}-{clave}.{'mov' if transparente else 'mp4'}"
+
+
+def render_lote(trabajos: list) -> list:
+    """Renderiza [(comp, props, transparente)] con Remotion en local, empaquetando una sola vez. Caché por contenido."""
+    RENDERS.mkdir(parents=True, exist_ok=True)
+    rutas = [_ruta_render(*t) for t in trabajos]
+    faltan, vistos = [], set()
+    for (comp, props, transp), out in zip(trabajos, rutas):
+        if not (out.exists() and out.stat().st_size > 0) and out not in vistos:
+            vistos.add(out)
+            faltan.append({"comp": comp, "props": props, "transparent": transp, "out": str(out)})
+    if faltan:
+        jf = RENDERS / f"lote-{uuid.uuid4().hex[:8]}.json"
+        jf.write_text(json.dumps(faltan, ensure_ascii=False), encoding="utf-8")
+        try:
+            r = subprocess.run([shutil.which("node") or "node", "lote.mjs", str(jf)], cwd=REMOTION,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+        finally:
+            jf.unlink(missing_ok=True)
+        if r.returncode != 0 or not all(Path(t["out"]).exists() for t in faltan):
+            raise RuntimeError("Remotion falló: " + ((r.stderr or "") + (r.stdout or "")).strip()[-800:])
+    return rutas
+
+
+def render_remotion(comp: str, props: dict, transparente: bool) -> Path:
+    return render_lote([(comp, props, transparente)])[0]
 
 
 def add_overlay(pid: str, tipo: str, start: float, seconds: float, props: dict) -> dict:
@@ -724,37 +742,190 @@ def remove_overlay(pid: str, oid: str) -> dict:
 
 
 def prepare_graphics(p: dict, keep: list, W: int, H: int, con_intro: bool, con_outro: bool, aviso=None) -> dict:
+    """Intro, cierre, rótulos e iconos renderizados (todo en un solo lote de Remotion)."""
     b = brand()
     total = sum(y - x for x, y in keep)
     base = lambda s: {"w": W, "h": H, "seconds": float(s)}
-    g = {"intro": None, "outro": None, "overlays": []}
+    trabajos, cuando = [], []  # cuando: ("intro"/"outro", segundos) o ("overlay", t editado)
     if con_intro and p.get("intro"):
         i = p["intro"]
-        aviso and aviso("Renderizando la intro…")
-        g["intro"] = (render_remotion("Intro", {**base(i.get("seconds", 3)), "eyebrow": b["eyebrow"],
-                                                "title": i.get("title", ""), "subtitle": i.get("subtitle", "")}, False),
-                      float(i.get("seconds", 3)))
+        trabajos.append(("Intro", {**base(i.get("seconds", 3)), "eyebrow": b["eyebrow"], "title": i.get("title", ""),
+                                   "subtitle": i.get("subtitle", "")}, False))
+        cuando.append(("intro", float(i.get("seconds", 3))))
+    lado = 0
     for o in p.get("overlays", []):
         t = _remap_borde(o["start"], keep)
         if t >= total - 0.5:
             continue
-        aviso and aviso("Renderizando rótulos…")
-        comp = "LowerThird" if o["type"] == "lower_third" else "Callout"
-        g["overlays"].append((render_remotion(comp, {**base(o["seconds"]), **o["props"]}, True), t))
+        if o["type"] == "icon":
+            pos = o["props"].get("position", "auto")
+            if pos == "auto":
+                pos = "top" if H > W else ("left", "right")[lado % 2]
+                lado += 1
+            trabajos.append(("IconPop", {**base(o["seconds"]), "icon": o["props"]["icon"], "label": o["props"].get("label", ""),
+                                         "position": pos}, True))
+        else:
+            comp = "LowerThird" if o["type"] == "lower_third" else "Callout"
+            trabajos.append((comp, {**base(o["seconds"]), **o["props"]}, True))
+        cuando.append(("overlay", t, o["type"]))
     if con_outro and p.get("outro"):
         o = p["outro"]
-        aviso and aviso("Renderizando el cierre…")
-        g["outro"] = (render_remotion("Outro", {**base(o.get("seconds", 4)), "brand": b["brand"],
-                                                "cta": o.get("cta") if o.get("cta") is not None else b["cta"],
-                                                "url": o.get("url") if o.get("url") is not None else b["url"]}, False),
-                      float(o.get("seconds", 4)))
+        trabajos.append(("Outro", {**base(o.get("seconds", 4)), "brand": b["brand"],
+                                   "cta": o.get("cta") if o.get("cta") is not None else b["cta"],
+                                   "url": o.get("url") if o.get("url") is not None else b["url"]}, False))
+        cuando.append(("outro", float(o.get("seconds", 4))))
+    g = {"intro": None, "outro": None, "overlays": [], "pops": []}
+    if not trabajos:
+        return g
+    aviso and aviso(f"Renderizando {len(trabajos)} gráfico{'s' if len(trabajos) > 1 else ''}…")
+    for ruta, c in zip(render_lote(trabajos), cuando):
+        if c[0] == "overlay":
+            g["overlays"].append((ruta, c[1]))
+            if c[2] == "icon":
+                g["pops"].append(c[1])
+        else:
+            g[c[0]] = (ruta, c[1])
     return g
+
+
+# ---------- efectos estilo redes (fase 4B) ----------
+
+MUSICA = ROOT / "musica"
+SFX = ROOT / "data" / "sfx"
+EFECTOS_DEF = {"punch": False, "sfx": False, "music": "", "music_vol": 0.5}
+# (patrón, icono, etiqueta). «automatiz*» = palabra que empieza así; «pagina* web» = frase. Sin tildes.
+ICONOS = [
+    ("gmail", "si:gmail", "Gmail"), ("google drive", "si:googledrive", "Google Drive"), ("drive", "si:googledrive", "Google Drive"),
+    ("notion", "si:notion", "Notion"), ("calendar", "si:googlecalendar", "Calendar"), ("whatsapp", "si:whatsapp", "WhatsApp"),
+    ("instagram", "si:instagram", "Instagram"), ("tiktok", "si:tiktok", "TikTok"), ("youtube", "si:youtube", "YouTube"),
+    ("facebook", "si:facebook", "Facebook"), ("telegram", "si:telegram", "Telegram"), ("google", "si:google", "Google"),
+    ("claude", "si:claude", "Claude"), ("stripe", "si:stripe", "Stripe"), ("shopify", "si:shopify", "Shopify"),
+    ("wordpress", "si:wordpress", "WordPress"), ("n8n", "si:n8n", "n8n"), ("zapier", "si:zapier", "Zapier"),
+    ("excel", "lucide:FileSpreadsheet", "Excel"), ("hoja* de calculo", "lucide:FileSpreadsheet", "Hojas de cálculo"),
+    ("chatgpt", "lucide:MessageCircle", "ChatGPT"),
+    ("pagina* web", "lucide:Globe", "Página web"), ("web", "lucide:Globe", "Web"), ("webs", "lucide:Globe", "Web"),
+    ("automatiz*", "lucide:Workflow", "Automatización"), ("agente*", "lucide:Bot", "Agentes de IA"),
+    ("inteligencia artificial", "lucide:Sparkles", "Inteligencia artificial"), ("ia", "lucide:Sparkles", "IA"),
+    ("email*", "lucide:Mail", "Email"), ("correo*", "lucide:Mail", "Email"), ("cliente*", "lucide:Users", "Clientes"),
+    ("empresa*", "lucide:Building2", "Empresas"), ("negocio*", "lucide:Building2", "Negocio"), ("pyme*", "lucide:Store", "Pymes"),
+    ("dinero", "lucide:Euro", "Dinero"), ("euros", "lucide:Euro", "Euros"), ("precio*", "lucide:Euro", "Precio"),
+    ("tiempo", "lucide:Clock", "Tiempo"), ("horas", "lucide:Clock", "Horas"), ("venta*", "lucide:TrendingUp", "Ventas"),
+    ("crec*", "lucide:TrendingUp", "Crecimiento"), ("marketing", "lucide:Megaphone", "Marketing"), ("lead*", "lucide:Magnet", "Leads"),
+    ("embudo*", "lucide:Funnel", "Embudo"), ("presupuesto*", "lucide:Receipt", "Presupuestos"), ("factura*", "lucide:Receipt", "Facturas"),
+    ("problema*", "lucide:TriangleAlert", "Problema"), ("solucion*", "lucide:Lightbulb", "Solución"), ("idea*", "lucide:Lightbulb", "Idea"),
+    ("dato*", "lucide:Database", "Datos"), ("segur*", "lucide:ShieldCheck", "Seguridad"), ("movil*", "lucide:Smartphone", "Móvil"),
+    ("llamada*", "lucide:Phone", "Llamadas"), ("redes sociales", "lucide:Share2", "Redes sociales"), ("tarea*", "lucide:ListChecks", "Tareas"),
+    ("reunion*", "lucide:CalendarDays", "Reuniones"), ("cita*", "lucide:CalendarDays", "Citas"), ("logistic*", "lucide:Truck", "Logística"),
+    ("video*", "lucide:Video", "Vídeo"), ("pago*", "lucide:CreditCard", "Pagos"), ("objetivo*", "lucide:Target", "Objetivo"),
+    ("rapid*", "lucide:Zap", "Rápido"), ("razona*", "lucide:Brain", "Razonan"), ("disparador*", "lucide:Zap", "Disparador"),
+    ("profesional*", "lucide:Star", "Profesional"), ("consult*", "lucide:Handshake", "Consultoría"), ("busca*", "lucide:Search", "Búsqueda"),
+]
+
+
+def _plano(w: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", _norm(w)) if unicodedata.category(c) != "Mn")
+
+
+def catalogo_iconos() -> list:
+    vistos, out = set(), []
+    for _, icono, etiqueta in ICONOS:
+        if (icono, etiqueta) not in vistos:
+            vistos.add((icono, etiqueta))
+            out.append({"icon": icono, "label": etiqueta})
+    return sorted(out, key=lambda x: x["label"].lower())
+
+
+def pistas_musica() -> list:
+    MUSICA.mkdir(exist_ok=True)
+    return sorted(f.name for f in MUSICA.iterdir() if f.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg", ".aac", ".flac"))
+
+
+def detectar_iconos(p: dict, words: list, hueco: float = 3.2, repetir: float = 25.0) -> list:
+    """Busca en lo que se dice palabras con icono. Devuelve [(t original, icono, etiqueta)] bien espaciados."""
+    borrar = set(p["deleted"])
+    vivos = [w for w in words if w["i"] not in borrar]
+    planos = [_plano(w["w"]) for w in vivos]
+    res, ultimo, usados = [], -99.0, {}
+    for k, w in enumerate(vivos):
+        if w["s"] - ultimo < hueco:
+            continue
+        for patron, icono, etiqueta in ICONOS:
+            partes = patron.split()
+            if k + len(partes) > len(planos):
+                continue
+            ok = all(planos[k + j].startswith(x[:-1]) if x.endswith("*") else planos[k + j] == x
+                     for j, x in enumerate(partes))
+            if ok and w["s"] - usados.get(icono, -99) >= repetir:
+                res.append((w["s"], icono, etiqueta))
+                ultimo = usados[icono] = w["s"]
+                break
+    return res
+
+
+def auto_efectos(pid: str) -> dict:
+    """Botón «Generar efectos»: iconos en las palabras clave, zoom de cara, sonidos y la primera música si hay."""
+    p = load(pid)
+    words = transcript(pid)["words"]
+    manuales = [o for o in p.get("overlays", []) if not (o["type"] == "icon" and o["props"].get("auto"))]
+    iconos = [{"id": uuid.uuid4().hex[:6], "type": "icon", "start": round(max(0.0, t - 0.15), 3), "seconds": 1.8,
+               "props": {"icon": icono, "label": etiqueta, "position": "auto", "auto": True}}
+              for t, icono, etiqueta in detectar_iconos(p, words)]
+    ef = {**EFECTOS_DEF, **(p.get("effects") or {}), "punch": bool(p["has_camera"]), "sfx": True}
+    pistas = pistas_musica()
+    if not ef["music"] and pistas:
+        ef["music"] = pistas[0]
+    return update(pid, overlays=sorted(manuales + iconos, key=lambda x: x["start"]), effects=ef)
+
+
+def calcular_punch(p: dict, words: list, keep: list) -> list:
+    """Zoom de cara a saltos (estilo redes): cambia de plano en cada frase y en cada corte. Tiempo editado."""
+    total = sum(b - a for a, b in keep)
+    marcas, acc = {0.0}, 0.0
+    for a, b in keep[:-1]:
+        acc += b - a
+        marcas.add(round(acc, 3))
+    for bl in _bloques(p, words, keep, 70):
+        marcas.add(round(bl[0]["s"], 3))
+    limpias = []
+    for m in sorted(marcas):
+        if m < total - 1.0 and (not limpias or m - limpias[-1] >= 2.2):
+            limpias.append(m)
+    niveles = (1.0, 1.15, 1.0, 1.28)
+    out = []
+    for k, a in enumerate(limpias):
+        b = limpias[k + 1] if k + 1 < len(limpias) else total
+        if niveles[k % 4] > 1:
+            out.append((a, b, niveles[k % 4]))
+    return out
+
+
+def punch_filter(punches: list, w: int, h: int) -> str:
+    z = ("1+" + "+".join(f"{s - 1:.3f}*between(it,{a:.3f},{b - 0.001:.3f})" for a, b, s in punches)) if punches else "1"
+    return (f"zoompan=z='{z}':x='iw/2-iw/zoom/2':y='clip(ih*0.42-ih/zoom/2,0,ih-ih/zoom)':"
+            f"d=1:s={w}x{h}:fps={FPS}")
+
+
+def sonidos() -> dict:
+    """Pop y whoosh generados con ffmpeg (sin descargar nada)."""
+    SFX.mkdir(parents=True, exist_ok=True)
+    defs = {"pop": "aevalsrc='0.55*sin(2*PI*(500+1800*t)*t)*exp(-t*28)':d=0.22:s=48000",
+            "whoosh": "anoisesrc=d=0.5:c=pink:a=0.6:r=48000,bandpass=f=1800:w=1600,"
+                      "afade=t=in:d=0.3:curve=exp,afade=t=out:st=0.3:d=0.2,volume=0.7"}
+    out = {}
+    for k, src in defs.items():
+        f = SFX / f"{k}.wav"
+        if not f.exists():
+            _run(["-f", "lavfi", "-i", src, "-ac", "2", str(f)])
+        out[k] = f
+    return out
 
 
 # ---------- exportación ----------
 
 def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: list = (), subtitulos: bool = False,
-                     graficos: dict | None = None) -> list:
+                     graficos: dict | None = None, punches: list = (), audio_fx: dict | None = None) -> list:
+    """audio_fx: {"music": ruta|None, "music_vol": 0-1, "sfx": [(t editado, ruta wav)]}"""
     d = _pdir(p["id"])
     g = graficos or {"intro": None, "outro": None, "overlays": []}
     vertical = H > W
@@ -771,6 +942,8 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
     sel_v = f"select='{expr}',setpts=N/{FPS}/TB"
     mejora = p.get("enhance", True)
     sel_c = sel_v + (f",{MEJORA_CAMARA}" if mejora else "")  # la cámara, además, con color y nitidez
+    if punches and p["has_camera"]:
+        sel_c += "," + punch_filter(punches, *tamano(d / "camera.mp4"))  # zoom de cara a saltos
     fondo = "0x0f1115"
     entradas, f = [], []
     n = 0
@@ -838,8 +1011,28 @@ def build_export_cmd(p: dict, keep: list, W: int, H: int, salida: Path, zooms: l
     if subtitulos:
         f.append(f"[{actual}]subtitles=captions.ass[vsub]")
         actual = "vsub"
+    fx = audio_fx or {}
+    mezcla = bool(fx.get("music") or fx.get("sfx"))
+    estereo = "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo"
     f.append(f"[{i_a}:a]aselect='{expr}',asetpts=N/SR/TB,loudnorm=I=-16:TP=-1.5:LRA=11,"
-             f"aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo[a]")
+             f"{estereo}[{'voz' if mezcla else 'a'}]")
+    if mezcla:
+        dur = sum(b - a for a, b in keep)
+        pistas = ["[vz]"]
+        f.append("[voz]asplit=2[vz][llave]" if fx.get("music") else "[voz]anull[vz]")
+        if fx.get("music"):  # música en bucle que baja sola cuando hablas (ducking)
+            im = entrada("-stream_loop", "-1", "-i", str(fx["music"]))
+            vol = 0.06 + 0.3 * min(1.0, max(0.0, float(fx.get("music_vol", 0.5))))
+            f.append(f"[{im}:a]{estereo},atrim=0:{dur:.3f},asetpts=N/SR/TB,volume={vol:.3f},afade=t=in:d=1,"
+                     f"afade=t=out:st={max(0.0, dur - 2.5):.3f}:d=2.5[mus]")
+            f.append("[mus][llave]sidechaincompress=threshold=0.015:ratio=6:attack=30:release=500[mduck]")
+            pistas.append("[mduck]")
+        for k, (t, ruta) in enumerate(fx.get("sfx") or []):
+            ix = entrada("-i", str(ruta))
+            ms = int(max(0.0, t) * 1000)
+            f.append(f"[{ix}:a]{estereo},adelay={ms}:all=1[sx{k}]")
+            pistas.append(f"[sx{k}]")
+        f.append("".join(pistas) + f"amix=inputs={len(pistas)}:duration=first:normalize=0,alimiter=limit=0.95:level=false[a]")
 
     partes = []
     for clave in ("intro", None, "outro"):
@@ -896,6 +1089,15 @@ def export(pid: str, res: str = "1080", short: dict | None = None):
         g = prepare_graphics(p, keep, W, H, con_intro=not short, con_outro=bool(short.get("outro")) if short else True,
                              aviso=lambda m: estado(message=m))
         zooms = map_zooms(p.get("zooms", []), keep)
+        ef = {**EFECTOS_DEF, **(p.get("effects") or {})}
+        punches = calcular_punch(p, words, keep) if ef["punch"] else []
+        audio_fx = {"music": None, "music_vol": ef["music_vol"], "sfx": []}
+        if ef["music"] and (MUSICA / ef["music"]).exists():
+            audio_fx["music"] = MUSICA / ef["music"]
+        if ef["sfx"]:
+            snd = sonidos()
+            audio_fx["sfx"] = [(t, snd["pop"]) for t in g["pops"]]
+            audio_fx["sfx"] += [(a, snd["whoosh"]) for a, _, s in punches if s > 1.2 and a > 0.5]
         cap = dict(p.get("captions") or {})
         if short and short.get("captions", True):
             cap = {"enabled": True, "style": "bold"}
@@ -905,7 +1107,7 @@ def export(pid: str, res: str = "1080", short: dict | None = None):
         estado(message="Exportando…")
         log = d / "export.log"
         flog = open(log, "w", encoding="utf-8")
-        proc = subprocess.Popen(build_export_cmd(p, keep, W, H, salida, zooms, bool(cap.get("enabled")), g),
+        proc = subprocess.Popen(build_export_cmd(p, keep, W, H, salida, zooms, bool(cap.get("enabled")), g, punches, audio_fx),
                                 stdout=subprocess.PIPE, stderr=flog, text=True, cwd=d)
         ultimo = 0
         for linea in proc.stdout:

@@ -45,7 +45,7 @@ def _get(pid):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})  # tras actualizar, la versión nueva
 
 
 @app.get("/api/projects")
@@ -214,6 +214,12 @@ def edit(pid: str, body: dict = Body(...)):
         campos["captions"] = {"enabled": bool(c.get("enabled")), "style": "bold" if c.get("style") == "bold" else "clean"}
     if "enhance" in body:
         campos["enhance"] = bool(body["enhance"])
+    if "effects" in body:
+        e = {**core.EFECTOS_DEF, **(p.get("effects") or {}), **(body["effects"] or {})}
+        musica = str(e.get("music") or "")
+        campos["effects"] = {"punch": bool(e["punch"]), "sfx": bool(e["sfx"]),
+                             "music": musica if musica in core.pistas_musica() else "",
+                             "music_vol": min(1.0, max(0.0, float(e.get("music_vol", 0.5))))}
     core.update(pid, **campos)
     return project(pid)
 
@@ -261,9 +267,15 @@ def export(pid: str, body: dict = Body(default={})):
 def add_overlay(pid: str, body: dict = Body(...)):
     _get(pid)
     tipo = body.get("type")
-    if tipo not in ("lower_third", "callout"):
+    if tipo not in ("lower_third", "callout", "icon"):
         raise HTTPException(400, "Tipo de rótulo no válido")
     pr = body.get("props") or {}
+    if tipo == "icon":
+        if pr.get("icon") not in {x["icon"] for x in core.catalogo_iconos()}:
+            raise HTTPException(400, "Icono no válido")
+        props = {"icon": pr["icon"], "label": str(pr.get("label", "")).strip()[:40], "position": "auto"}
+        core.add_overlay(pid, tipo, float(body.get("start", 0)), 1.8, props)
+        return project(pid)
     if tipo == "lower_third":
         props = {"title": str(pr.get("title", "")).strip()[:80], "subtitle": str(pr.get("subtitle", "")).strip()[:100],
                  "position": "right" if pr.get("position") == "right" else "left"}
@@ -276,6 +288,27 @@ def add_overlay(pid: str, body: dict = Body(...)):
             raise HTTPException(400, "El destacado necesita un texto")
     core.add_overlay(pid, tipo, float(body.get("start", 0)), float(body.get("seconds", 4)), props)
     return project(pid)
+
+
+@app.post("/api/projects/{pid}/effects/auto")
+def effects_auto(pid: str):
+    p = _get(pid)
+    if p["status"] != "ready":
+        raise HTTPException(409, "El proyecto aún se está procesando")
+    core.auto_efectos(pid)
+    return project(pid)
+
+
+@app.get("/api/effects/catalog")
+def effects_catalog():
+    return {"icons": core.catalogo_iconos(), "music": core.pistas_musica()}
+
+
+@app.post("/api/music/open")
+def music_open():
+    core.pistas_musica()  # crea la carpeta si no existe
+    os.startfile(core.MUSICA)
+    return {"ok": True}
 
 
 @app.delete("/api/projects/{pid}/overlays/{oid}")

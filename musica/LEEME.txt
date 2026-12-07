@@ -1,0 +1,3 @@
+Mete aqui tus pistas de musica (mp3, wav, m4a).
+Gratis y sin atribucion: https://pixabay.com/music/
+LocalTella las muestra en Efectos > Musica.

@@ -60,6 +60,8 @@
   .stage video { position: absolute; background: var(--stage); }
   .stage #vs { inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .stage #vc { object-fit: cover; }
+  .fxprev { position: absolute; top: 8%; left: 50%; transform: translateX(-50%); z-index: 5; background: #c9722e; color: #fff;
+    font-weight: 600; padding: 6px 14px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.35); pointer-events: none; }
   .l-screen #vc { display: none; }
   .l-camera #vs { display: none; }
   .l-camera #vc { inset: 0; width: 100%; height: 100%; }
@@ -552,6 +554,7 @@ function renderEditor() {
     const { p } = st.ed;
     const m = `/media/${p.id}/`;
     const mk = ES_LOCAL ? "" : "?k=" + encodeURIComponent(PC.k);
+    const fx = { punch: false, sfx: false, music: "", music_vol: 0.5, ...(p.effects || {}) };
     app.innerHTML = `
       <div class="edhead"><a class="btn" href="#/">←</a><input type="text" id="etitle" value="${esc(p.title)}" aria-label="Título"></div>
       <div class="editor">
@@ -560,6 +563,7 @@ function renderEditor() {
             ${p.has_screen ? `<video id="vs" src="${m}screen.mp4${mk}" muted playsinline preload="auto"></video>` : ""}
             ${p.has_camera ? `<video id="vc" src="${m}camera.mp4${mk}" muted playsinline preload="auto" onloadedmetadata="try { this.parentNode.classList.toggle('vert', this.videoHeight > this.videoWidth); } catch (e) {}"></video>` : ""}
           </div>
+            <div class="fxprev" id="fxPrev" hidden></div>
           <audio id="va" src="${m}audio.m4a${mk}" preload="auto"></audio>
           <div class="controls">
             <button class="primary" id="play">▶ Reproducir</button>
@@ -587,6 +591,22 @@ function renderEditor() {
               <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="capOn" ${p.captions && p.captions.enabled ? "checked" : ""}> Subtítulos en el vídeo</label>
               <select id="capStyle"><option value="clean" ${p.captions && p.captions.style === "bold" ? "" : "selected"}>Clásicos</option><option value="bold" ${p.captions && p.captions.style === "bold" ? "selected" : ""}>Grandes (redes)</option></select>
               <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="zoomOn" ${(p.zooms || []).length ? "checked" : ""} ${p.has_screen ? "" : "disabled"}> Zoom en los clics <span class="muted" id="zoomN">${(p.zooms || []).length ? "(" + p.zooms.length + ")" : ""}</span></label>
+            </div>
+            <div class="row"><span class="lbl">Efectos estilo redes (se ven en el vídeo exportado)</span>
+              <button class="primary" id="fxAuto" title="Pone iconos en las palabras clave, zoom de cara a saltos, sonidos y música. Luego lo revisas abajo.">✨ Generar efectos</button>
+              <label style="display:flex;gap:6px;align-items:center" title="La cámara se acerca y se aleja en cada frase y en cada corte"><input type="checkbox" id="fxPunch" ${fx.punch ? "checked" : ""} ${p.has_camera ? "" : "disabled"}> Zoom de cara</label>
+              <label style="display:flex;gap:6px;align-items:center" title="«Pop» al salir cada icono y «whoosh» en los zooms fuertes"><input type="checkbox" id="fxSfx" ${fx.sfx ? "checked" : ""}> Sonidos</label>
+            </div>
+            <div class="row">
+              <span class="muted" style="font-size:13px">Música</span>
+              <select id="fxMusic"><option value="">Sin música</option></select>
+              <label class="muted" style="display:flex;gap:8px;align-items:center;font-size:13px" title="Volumen de la música (baja sola cuando hablas)">Volumen <input type="range" id="fxVol" min="0" max="1" step="0.05" value="${fx.music_vol}"></label>
+              <button id="fxFolder" title="Mete ahí tus pistas (mp3, wav, m4a). Gratis y sin atribución: pixabay.com/music">📁 Carpeta de música</button>
+            </div>
+            <div class="row">
+              <select id="icSel" aria-label="Icono"></select>
+              <input type="text" id="icLabel" placeholder="Texto bajo el icono" style="width:170px">
+              <button id="icAdd" title="Se añade en el punto donde está el vídeo ahora">＋ Icono aquí</button>
             </div>
             <div class="row"><span class="lbl">Rótulos de marca (Michel AI Solutions)</span>
               <input type="text" id="introTitle" placeholder="Título de la intro (vacío = sin intro)" value="${esc(p.intro ? p.intro.title : "")}" style="flex:1;min-width:220px">
@@ -771,6 +791,9 @@ function wireEditor() {
           if (cut) { va.currentTime = cut[1]; vids.forEach(v => { v.currentTime = cut[1]; }); }
           vids.forEach(v => { if (Math.abs(v.currentTime - va.currentTime) > 0.25) v.currentTime = va.currentTime; });
         }
+        const ic = (st.ed.p.overlays || []).find(o => o.type === "icon" && t >= o.start && t < o.start + o.seconds);
+        const fp = $("#fxPrev");
+        if (fp) { fp.hidden = !ic; if (ic && fp.textContent !== ic.props.label) fp.textContent = ic.props.label || "Icono"; }
         $("#tm").textContent = `${fmt(editedTime(t))} / ${fmt(keepRanges().reduce((s, [a, b]) => s + b - a, 0))}`;
         const w = st.ed.words.find(x => t >= x.s && t <= x.e);
         if (w && w.i !== lastWord) {
@@ -889,6 +912,47 @@ function wireEditor() {
         renderExport(); pollExport();
       } catch (e) { toast(e.message); $("#shExport").disabled = false; }
     });
+    const fxSave = () => {
+      try { save({ effects: { punch: $("#fxPunch").checked, sfx: $("#fxSfx").checked, music: $("#fxMusic").value, music_vol: +$("#fxVol").value } }, false); } catch (e) { toast(e.message); }
+    };
+    ["#fxPunch", "#fxSfx", "#fxMusic", "#fxVol"].forEach(id => $(id).addEventListener("change", fxSave));
+    const cargarCatalogo = async () => {
+      try {
+        const c = await api("/api/effects/catalog");
+        const actual = (st.ed.p.effects || {}).music || "";
+        $("#fxMusic").innerHTML = `<option value="">Sin música</option>` + c.music.map(m => `<option value="${esc(m)}" ${m === actual ? "selected" : ""}>${esc(m)}</option>`).join("");
+        $("#icSel").innerHTML = c.icons.map(i => `<option value="${esc(i.icon)}" data-label="${esc(i.label)}">${esc(i.label)}</option>`).join("");
+        $("#icLabel").value = c.icons.length ? c.icons[0].label : "";
+      } catch (e) { toast("No se pudo cargar iconos y música: " + e.message); }
+    };
+    cargarCatalogo();
+    $("#icSel").addEventListener("change", e => { try { $("#icLabel").value = e.target.selectedOptions[0].dataset.label; } catch (err) { toast(err.message); } });
+    $("#fxMusic").addEventListener("focus", cargarCatalogo);
+    $("#fxFolder").addEventListener("click", async () => {
+      try { await api("/api/music/open", { method: "POST" }); toast("Mete tus pistas en esa carpeta y vuelve a abrir la lista de música", "ok"); } catch (e) { toast(e.message); }
+    });
+    $("#icAdd").addEventListener("click", async () => {
+      const b = $("#icAdd");
+      try {
+        b.disabled = true;
+        const np = await api(`/api/projects/${st.ed.p.id}/overlays`, { method: "POST", body: { type: "icon", start: va.currentTime, props: { icon: $("#icSel").value, label: $("#icLabel").value.trim() } } });
+        st.ed.p.overlays = np.overlays; st.ed.p.updated = np.updated; renderOverlays();
+      } catch (e) { toast(e.message); } finally { b.disabled = false; }
+    });
+    $("#fxAuto").addEventListener("click", async () => {
+      const b = $("#fxAuto");
+      try {
+        b.disabled = true;
+        const np = await api(`/api/projects/${st.ed.p.id}/effects/auto`, { method: "POST" });
+        Object.assign(st.ed.p, { overlays: np.overlays, effects: np.effects, updated: np.updated });
+        const e = np.effects || {};
+        $("#fxPunch").checked = !!e.punch; $("#fxSfx").checked = !!e.sfx;
+        await cargarCatalogo();
+        renderOverlays();
+        const n = (np.overlays || []).filter(o => o.type === "icon" && o.props.auto).length;
+        toast(`${n} iconos añadidos${e.music ? " y música «" + e.music + "»" : " (sin música: mete pistas en la carpeta)"}. Revísalos abajo y exporta.`, "ok");
+      } catch (e) { toast(e.message); } finally { b.disabled = false; }
+    });
     const capSave = () => { try { save({ captions: { enabled: $("#capOn").checked, style: $("#capStyle").value } }, false); } catch (e) { toast(e.message); } };
     $("#enhOn").addEventListener("change", e => { try { save({ enhance: e.target.checked }, false); } catch (err) { toast(err.message); } });
     $("#capOn").addEventListener("change", capSave);
@@ -908,9 +972,12 @@ function renderOverlays() {
   try {
     const ovs = st.ed.p.overlays || [];
     $("#ovList").innerHTML = ovs.length ? ovs.map(o => `<span class="pill" style="display:inline-flex;gap:6px;align-items:center">
-        ${o.type === "lower_third" ? "Rótulo" : "Destacado"} ${fmt(o.start)} · ${esc(o.props.title || o.props.text)}
+        ${o.type === "lower_third" ? "Rótulo" : o.type === "icon" ? "Icono" : "Destacado"} <a href="#" data-go="${o.start}" style="color:inherit">${fmt(o.start)}</a> · ${esc(o.props.title || o.props.text || o.props.label || "")}
         <button data-ov="${o.id}" style="padding:0 6px;border:none;background:none;color:inherit" title="Quitar">×</button></span>`).join("")
-      : `<span class="muted" style="font-size:13px">Sin rótulos. Pon el vídeo en el punto que quieras y pulsa «Añadir aquí».</span>`;
+      : `<span class="muted" style="font-size:13px">Sin rótulos ni iconos. Pulsa «Generar efectos» o pon el vídeo en un punto y pulsa «Añadir aquí».</span>`;
+    $("#ovList").querySelectorAll("[data-go]").forEach(a => a.addEventListener("click", e => {
+      try { e.preventDefault(); const t = +a.dataset.go; va.currentTime = t; document.querySelectorAll("#stage video").forEach(v => { v.currentTime = t; }); } catch (err) { toast(err.message); }
+    }));
     $("#ovList").querySelectorAll("[data-ov]").forEach(b => b.addEventListener("click", async () => {
       try {
         const np = await api(`/api/projects/${st.ed.p.id}/overlays/${b.dataset.ov}`, { method: "DELETE" });
